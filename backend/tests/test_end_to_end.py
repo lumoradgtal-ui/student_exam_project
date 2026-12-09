@@ -1,0 +1,416 @@
+import io
+from pathlib import Path
+from unittest.mock import patch
+
+import pymupdf as fitz
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image, ImageDraw
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from app.database import Base, get_db
+from app.main import app
+from app.schemas import ExtractedExamPayload, ExtractedQuestionSchema
+from app.storage import LocalStorageBackend
+from init_db import seed_default_users
+
+
+@pytest.fixture()
+def test_env(tmp_path: Path):
+    db_path = tmp_path / "test_exam.db"
+    engine = create_engine(
+        f"sqlite:///{db_path}",
+        connect_args={"check_same_thread": False},
+    )
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    Base.metadata.create_all(bind=engine)
+
+    db = TestingSessionLocal()
+    seed_default_users(db)
+    db.close()
+
+    def override_get_db():
+        session = TestingSessionLocal()
+        try:
+            yield session
+        finally:
+            session.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+
+    upload_dir = tmp_path / "uploads"
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    storage_instance = LocalStorageBackend(str(upload_dir))
+
+    with patch("app.routers.admin.get_storage_backend", return_value=storage_instance):
+        yield TestClient(app), tmp_path
+
+    app.dependency_overrides.clear()
+
+
+def _create_digital_pdf_bytes(text_lines: list[str]) -> bytes:
+    doc = fitz.open()
+    page = doc.new_page()
+    y = 72
+    for line in text_lines:
+        page.insert_text((72, y), line, fontsize=12)
+        y += 20
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
+def _create_image_bytes(text_lines: list[str]) -> bytes:
+    img = Image.new("RGB", (900, 400), color="white")
+    draw = ImageDraw.Draw(img)
+    y = 40
+    for line in text_lines:
+        draw.text((40, y), line, fill="black")
+        y += 35
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _create_scanned_pdf_bytes(text_lines: list[str]) -> bytes:
+    img_bytes = _create_image_bytes(text_lines)
+    doc = fitz.open()
+    page = doc.new_page(width=900, height=400)
+    page.insert_image(page.rect, stream=img_bytes)
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
+def _login(client: TestClient, path: str, identifier: str, password: str) -> str:
+    res = client.post(path, json={"identifier": identifier, "password": password})
+    assert res.status_code == 200, res.text
+    return res.json()["access_token"]
+
+
+def test_role_based_access_control(test_env):
+    client, _ = test_env
+
+    # Unauthenticated access rejected
+    assert client.get("/api/admin/examinations").status_code == 401
+    assert client.get("/api/student/examinations").status_code == 401
+
+    admin_token = _login(client, "/api/auth/admin/login", "admin@exam.edu", "admin123")
+    student_token = _login(client, "/api/auth/student/login", "STU-001", "student123")
+
+    # Student cannot log into admin endpoint
+    res = client.post(
+        "/api/auth/admin/login",
+        json={"identifier": "STU-001", "password": "student123"},
+    )
+    assert res.status_code == 403
+
+    # Student cannot access admin routes
+    assert (
+        client.get(
+            "/api/admin/examinations",
+            headers={"Authorization": f"Bearer {student_token}"},
+        ).status_code
+        == 403
+    )
+
+    # Admin cannot access student-only routes
+    assert (
+        client.get(
+            "/api/student/examinations",
+            headers={"Authorization": f"Bearer {admin_token}"},
+        ).status_code
+        == 403
+    )
+
+
+def test_document_extraction_digital_pdf_scanned_pdf_and_image(test_env):
+    client, _ = test_env
+    admin_token = _login(client, "/api/auth/admin/login", "admin@exam.edu", "admin123")
+    headers = {"Authorization": f"Bearer {admin_token}"}
+
+    sample_payload = ExtractedExamPayload(
+        title="General Knowledge Test",
+        instructions="Answer all questions.",
+        questions=[
+            ExtractedQuestionSchema(
+                question_number=1,
+                question_type="mcq",
+                question="What is the capital of India?",
+                options=["Mumbai", "Delhi", "Chennai", "Bengaluru"],
+                correct_answer="Delhi",
+                answer_confidence="high",
+                marks=1,
+            ),
+            ExtractedQuestionSchema(
+                question_number=2,
+                question_type="fill_in_the_blanks",
+                question="Water boils at ____ degrees Celsius.",
+                options=None,
+                correct_answer=None,
+                answer_confidence="missing",
+                extraction_notes="No answer key provided for Q2.",
+                marks=2,
+            ),
+        ],
+    )
+
+    # 1. Digital PDF
+    pdf_bytes = _create_digital_pdf_bytes(
+        [
+            "Question 1: What is the capital of India?",
+            "A. Mumbai  B. Delhi  C. Chennai  D. Bengaluru",
+            "Question 2: Water boils at ____ degrees Celsius.",
+        ]
+    )
+    up_res = client.post(
+        "/api/admin/examinations/upload",
+        headers=headers,
+        files={"file": ("sample.pdf", pdf_bytes, "application/pdf")},
+    )
+    assert up_res.status_code == 201
+    exam_id = up_res.json()["id"]
+
+    with patch("app.routers.admin.extract_questions_with_ai", return_value=sample_payload) as mock_ai:
+        proc_res = client.post(f"/api/admin/examinations/{exam_id}/process", headers=headers)
+        assert proc_res.status_code == 200, proc_res.text
+        extracted_raw_text = mock_ai.call_args[0][0]
+        assert "What is the capital of India?" in extracted_raw_text
+
+    # 2. Scanned PDF (OCR)
+    scanned_bytes = _create_scanned_pdf_bytes(
+        [
+            "Question 1: What is 2 + 2?",
+            "A. 3  B. 4  C. 5  D. 6",
+        ]
+    )
+    up_scan = client.post(
+        "/api/admin/examinations/upload",
+        headers=headers,
+        files={"file": ("scanned.pdf", scanned_bytes, "application/pdf")},
+    )
+    assert up_scan.status_code == 201
+    with patch("app.routers.admin.extract_questions_with_ai", return_value=sample_payload):
+        proc_scan = client.post(
+            f"/api/admin/examinations/{up_scan.json()['id']}/process", headers=headers
+        )
+        assert proc_scan.status_code == 200, proc_scan.text
+
+    # 3. Image PNG (OCR)
+    img_bytes = _create_image_bytes(
+        [
+            "Question 1: The sky is blue. (True / False)",
+        ]
+    )
+    up_img = client.post(
+        "/api/admin/examinations/upload",
+        headers=headers,
+        files={"file": ("paper.png", img_bytes, "image/png")},
+    )
+    assert up_img.status_code == 201
+    with patch("app.routers.admin.extract_questions_with_ai", return_value=sample_payload):
+        proc_img = client.post(
+            f"/api/admin/examinations/{up_img.json()['id']}/process", headers=headers
+        )
+        assert proc_img.status_code == 200, proc_img.text
+
+
+def test_full_exam_workflow_all_question_types_and_submission_retrieval(test_env):
+    client, _ = test_env
+    admin_token = _login(client, "/api/auth/admin/login", "admin@exam.edu", "admin123")
+    student_token = _login(client, "/api/auth/student/login", "student1@exam.edu", "student123")
+    admin_headers = {"Authorization": f"Bearer {admin_token}"}
+    student_headers = {"Authorization": f"Bearer {student_token}"}
+
+    pdf_bytes = _create_digital_pdf_bytes(["Comprehensive Science & Civics Paper"])
+    up_res = client.post(
+        "/api/admin/examinations/upload",
+        headers=admin_headers,
+        files={"file": ("multi_format.pdf", pdf_bytes, "application/pdf")},
+        data={"title": "Multi-Format Exam"},
+    )
+    assert up_res.status_code == 201
+    exam_id = up_res.json()["id"]
+
+    multi_payload = ExtractedExamPayload(
+        title="Multi-Format Exam",
+        instructions="Attempt all questions.",
+        questions=[
+            ExtractedQuestionSchema(
+                question_number=1,
+                question_type="mcq",
+                question="What is the capital of India?",
+                options=["Mumbai", "Delhi", "Chennai", "Bengaluru"],
+                correct_answer="Delhi",
+                answer_confidence="high",
+                marks=1,
+            ),
+            ExtractedQuestionSchema(
+                question_number=2,
+                question_type="fill_in_the_blanks",
+                question="The chemical symbol for water is ____.",
+                correct_answer=None,
+                answer_confidence="missing",
+                marks=1,
+            ),
+            ExtractedQuestionSchema(
+                question_number=3,
+                question_type="match_the_following",
+                question="Match the country to its capital.",
+                options={"left": ["France", "Japan"], "right": ["Tokyo", "Paris"]},
+                correct_answer={"France": "Paris", "Japan": "Tokyo"},
+                answer_confidence="high",
+                marks=2,
+            ),
+            ExtractedQuestionSchema(
+                question_number=4,
+                question_type="true_false",
+                question="The Earth revolves around the Sun.",
+                options=["True", "False"],
+                correct_answer="True",
+                answer_confidence="high",
+                marks=1,
+            ),
+            ExtractedQuestionSchema(
+                question_number=5,
+                question_type="short_answer",
+                question="Define photosynthesis in one sentence.",
+                correct_answer=None,
+                answer_confidence="missing",
+                marks=2,
+            ),
+            ExtractedQuestionSchema(
+                question_number=6,
+                question_type="long_answer",
+                question="Explain the water cycle.",
+                correct_answer=None,
+                answer_confidence="missing",
+                marks=5,
+            ),
+            ExtractedQuestionSchema(
+                question_number=7,
+                question_type="short_answer",
+                question="Garbage header line extracted by mistake",
+                correct_answer=None,
+                answer_confidence="missing",
+                marks=1,
+            ),
+        ],
+    )
+
+    with patch("app.routers.admin.extract_questions_with_ai", return_value=multi_payload):
+        proc = client.post(f"/api/admin/examinations/{exam_id}/process", headers=admin_headers)
+        assert proc.status_code == 200
+        questions = proc.json()["questions"]
+        assert len(questions) == 7
+
+    # Admin manually enters answer for Q2 and deletes Q7
+    q2_id = questions[1]["id"]
+    q7_id = questions[6]["id"]
+    upd = client.patch(
+        f"/api/admin/questions/{q2_id}",
+        headers=admin_headers,
+        json={"correct_answer": "H2O"},
+    )
+    assert upd.status_code == 200
+    assert upd.json()["answer_confidence"] == "manual"
+
+    del_res = client.delete(f"/api/admin/questions/{q7_id}", headers=admin_headers)
+    assert del_res.status_code == 204
+
+    # Cannot publish before approving
+    pub_early = client.post(f"/api/admin/examinations/{exam_id}/publish", headers=admin_headers)
+    assert pub_early.status_code == 400
+
+    # Unpublished exam is NOT visible to student
+    student_list_before = client.get("/api/student/examinations", headers=student_headers)
+    assert student_list_before.status_code == 200
+    assert len(student_list_before.json()) == 0
+    assert client.post(f"/api/student/examinations/{exam_id}/start", headers=student_headers).status_code == 404
+
+    # Approve and publish
+    assert client.post(f"/api/admin/examinations/{exam_id}/approve", headers=admin_headers).status_code == 200
+    pub_ok = client.post(f"/api/admin/examinations/{exam_id}/publish", headers=admin_headers)
+    assert pub_ok.status_code == 200
+    assert pub_ok.json()["status"] == "published"
+    assert pub_ok.json()["total_questions"] == 6
+    assert pub_ok.json()["total_marks"] == 12.0
+
+    # Student sees published exam
+    student_list = client.get("/api/student/examinations", headers=student_headers)
+    assert len(student_list.json()) == 1
+
+    # Student starts exam and receives questions WITHOUT correct_answer
+    start_res = client.post(f"/api/student/examinations/{exam_id}/start", headers=student_headers)
+    assert start_res.status_code == 200
+    start_data = start_res.json()
+    assert len(start_data["questions"]) == 6
+    for q in start_data["questions"]:
+        assert "correct_answer" not in q
+        assert "answer_confidence" not in q
+
+    # Student saves answers across questions
+    q_ids = [q["id"] for q in start_data["questions"]]
+    assert (
+        client.put(
+            f"/api/student/examinations/{exam_id}/answers",
+            headers=student_headers,
+            json={"question_id": q_ids[0], "selected_answer": "Delhi"},
+        ).status_code
+        == 200
+    )
+    assert (
+        client.put(
+            f"/api/student/examinations/{exam_id}/answers",
+            headers=student_headers,
+            json={"question_id": q_ids[2], "selected_answer": {"France": "Paris", "Japan": "Tokyo"}},
+        ).status_code
+        == 200
+    )
+
+    # Submit exam
+    submit_res = client.post(
+        f"/api/student/examinations/{exam_id}/submit",
+        headers=student_headers,
+        json={
+            "answers": [
+                {"question_id": q_ids[1], "selected_answer": "H2O"},
+                {"question_id": q_ids[3], "selected_answer": "True"},
+            ]
+        },
+    )
+    assert submit_res.status_code == 200
+    assert submit_res.json()["status"] == "submitted"
+    assert submit_res.json()["submitted_at"] is not None
+
+    # Duplicate submission & modifying answers after submit are blocked
+    assert (
+        client.post(f"/api/student/examinations/{exam_id}/submit", headers=student_headers).status_code
+        == 409
+    )
+    assert (
+        client.put(
+            f"/api/student/examinations/{exam_id}/answers",
+            headers=student_headers,
+            json={"question_id": q_ids[0], "selected_answer": "Mumbai"},
+        ).status_code
+        == 409
+    )
+
+    # Admin retrieves submissions
+    subs_list = client.get("/api/admin/submissions", headers=admin_headers)
+    assert subs_list.status_code == 200
+    assert len(subs_list.json()) == 1
+    sub_summary = subs_list.json()[0]
+    assert sub_summary["student_code"] == "STU-001"
+    assert sub_summary["examination_title"] == "Multi-Format Exam"
+
+    sub_detail = client.get(f"/api/admin/submissions/{sub_summary['id']}", headers=admin_headers)
+    assert sub_detail.status_code == 200
+    reviewed_qs = sub_detail.json()["questions"]
+    assert reviewed_qs[0]["selected_answer"] == "Delhi"
+    assert reviewed_qs[0]["correct_answer"] == "Delhi"
+    assert reviewed_qs[1]["selected_answer"] == "H2O"
+    assert reviewed_qs[1]["correct_answer"] == "H2O"
+    assert reviewed_qs[2]["selected_answer"] == {"France": "Paris", "Japan": "Tokyo"}
