@@ -1,52 +1,54 @@
 @import "tailwindcss";
 
 :root {
-  --color-text-light: #ffffff;
-  --font-sans: "Udemy Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  /* Backgrounds */
+  --color-bg-mint: #b6ffe4;
+  --color-bg-muted: #f0f0f0;
+  --color-bg-cream: #fff0cb;
+  --color-bg-peach: #fff0e9;
+  --color-bg-subtle: #f8f8f8;
+  --color-bg-white: #ffffff;
+
+  /* Surfaces */
+  --color-surface-border: #d7d7d7;
+  --color-surface-blue: #cddeff;
+  --color-surface-lavender: #e8dfff;
+  --color-surface-pink: #fce4ec;
+
+  /* Text Primary */
+  --color-text-primary: #01202b;
+  --color-text-secondary: #344e5a;
+  --color-text-muted: #51626a;
+
+  /* Accents */
+  --color-accent-purple: #8244fd;
+  --color-accent-indigo: #565dff;
+  --color-accent-teal: #2c80b0;
+  --color-accent-blue: #0181fd;
+  --color-accent-violet: #9971fd;
+  --color-accent-orange-dark: #ef5c32;
+  --color-accent-orange: #ff693d;
 
   /* Typography */
-  --text-xs: 14px;
-  --text-sm: 16px;
-  --text-base: 18px;
-  --text-lg: 32px;
-
-  /* Spacing (8px base grid) */
-  --space-1: 4px;
-  --space-2: 6px;
-  --space-3: 8px;
-  --space-4: 10px;
-  --space-5: 12px;
-  --space-6: 16px;
-  --space-7: 19px;
-  --space-8: 24px;
-  --space-9: 32px;
-  --space-10: 40px;
-  --space-11: 48px;
-  --space-12: 64px;
-
-  /* Shapes */
-  --radius-sm: 4px;
-  --radius-md: 8px;
-  --radius-lg: 16px;
-  --radius-pill: 1000px;
+  --font-sans: "Poppins", "Open Sans", system-ui, -apple-system, sans-serif;
 
   /* Elevation */
-  --shadow-sm: oklch(0.6295 0.0204 306.5 / 0.08) 0px 2px 8px 0px,
-    oklch(0.6295 0.0204 306.5 / 0.12) 0px 4px 16px 0px;
-  --shadow-md: oklch(0.6295 0.0204 306.5 / 0.08) 0px 2px 12px 0px,
-    oklch(0.6295 0.0204 306.5 / 0.16) 0px 8px 16px 0px;
+  --shadow-sm: rgb(236, 234, 234) 0px 1px 0px 0px;
+  --shadow-md: rgb(240, 240, 240) 0px 3px 0px 0px;
+  --shadow-lg: rgb(246, 246, 246) 0px 3.56158px 0px 0px;
+  --shadow-xl: rgb(153, 153, 153) 2px 2px 3px 0px;
 
   /* Motion */
-  --duration-fast: 0.15s;
-  --duration-base: 0.25s;
+  --duration-base: 0.2s;
+  --duration-slow: 0.3s;
 }
 
 body {
   font-family: var(--font-sans);
-  background-color: #f8fafc;
-  color: #0f172a;
-  font-size: var(--text-sm);
-  line-height: 25.6px;
+  background-color: var(--color-bg-subtle);
+  color: var(--color-text-primary);
+  font-size: 14px;
+  line-height: 22.4px;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -55,7 +57,7 @@ a,
 input,
 select,
 textarea {
-  transition: all var(--duration-fast) ease;
+  transition: all var(--duration-base) ease;
 }
 
 button:focus-visible,
@@ -63,6 +65,6 @@ a:focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-  outline: 2px solid #4f46e5;
+  outline: 2px solid var(--color-accent-purple);
   outline-offset: 2px;
 }

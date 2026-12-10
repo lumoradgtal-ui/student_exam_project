@@ -42,20 +42,20 @@ const QUESTION_TYPE_LABELS: Record<QuestionType, string> = {
 };
 
 const STATUS_BADGES: Record<string, string> = {
-  draft: "bg-slate-100 text-slate-700 border-slate-200",
-  processing: "bg-blue-50 text-blue-700 border-blue-200",
-  ready_for_review: "bg-amber-50 text-amber-700 border-amber-200",
-  approved: "bg-indigo-50 text-indigo-700 border-indigo-200",
-  published: "bg-emerald-50 text-emerald-700 border-emerald-200",
-  failed: "bg-red-50 text-red-700 border-red-200",
+  draft: "bg-[var(--color-bg-muted)] text-[var(--color-text-secondary)] border-[var(--color-surface-border)]",
+  processing: "bg-[var(--color-surface-blue)] text-[var(--color-text-primary)] border-[var(--color-accent-blue)]",
+  ready_for_review: "bg-[var(--color-bg-cream)] text-[var(--color-text-primary)] border-[var(--color-accent-orange)]",
+  approved: "bg-[var(--color-surface-lavender)] text-[var(--color-text-primary)] border-[var(--color-accent-purple)]",
+  published: "bg-[var(--color-bg-mint)] text-[var(--color-text-primary)] border-[var(--color-surface-border)]",
+  failed: "bg-[var(--color-surface-pink)] text-[var(--color-text-primary)] border-[var(--color-accent-orange-dark)]",
 };
 
 const CONFIDENCE_BADGES: Record<ConfidenceLevel, string> = {
-  high: "bg-emerald-50 text-emerald-700 border-emerald-200",
-  medium: "bg-amber-50 text-amber-700 border-amber-200",
-  low: "bg-red-50 text-red-700 border-red-200",
-  missing: "bg-red-50 text-red-700 border-red-200",
-  manual: "bg-blue-50 text-blue-700 border-blue-200",
+  high: "bg-[var(--color-bg-mint)] text-[var(--color-text-primary)] border-[var(--color-surface-border)]",
+  medium: "bg-[var(--color-bg-cream)] text-[var(--color-text-primary)] border-[var(--color-accent-orange)]",
+  low: "bg-[var(--color-surface-pink)] text-[var(--color-text-primary)] border-[var(--color-accent-orange-dark)]",
+  missing: "bg-[var(--color-surface-pink)] text-[var(--color-text-primary)] border-[var(--color-accent-orange-dark)]",
+  manual: "bg-[var(--color-surface-blue)] text-[var(--color-text-primary)] border-[var(--color-accent-blue)]",
 };
 
 function formatDisplayValue(val: unknown): string {
@@ -633,15 +633,19 @@ export default function AdminPage() {
 
   if (!user) {
     return (
-      <div className="min-h-screen flex flex-col justify-center items-center bg-slate-50 px-4 py-12">
-        <div className="w-full max-w-md bg-[var(--color-text-light)] rounded-[16px] border border-slate-200 shadow-[var(--shadow-md)] p-8">
+      <div className="min-h-screen flex flex-col justify-center items-center bg-[var(--color-bg-subtle)] px-4 py-12">
+        <div className="w-full max-w-md bg-[var(--color-bg-white)] rounded-[16px] border border-[var(--color-surface-border)] shadow-[var(--shadow-md)] p-8">
           <div className="flex items-center gap-3 mb-6">
-            <div className="p-2.5 rounded-[8px] bg-slate-900 text-[var(--color-text-light)]">
+            <div className="p-2.5 rounded-[8px] bg-[var(--color-text-primary)] text-[var(--color-bg-white)]">
               <Shield className="w-6 h-6" />
             </div>
             <div>
-              <h1 className="text-[18px] leading-[27px] font-bold text-slate-900">Admin Panel Sign In</h1>
-              <p className="text-[14px] leading-[21.6px] text-slate-500">Manage question papers and submissions</p>
+              <h1 className="text-[20px] leading-[28px] font-semibold text-[var(--color-text-primary)]">
+                Admin Panel Sign In
+              </h1>
+              <p className="text-[14px] leading-[21px] text-[var(--color-text-muted)]">
+                Manage question papers and submissions
+              </p>
             </div>
           </div>
 
@@ -681,7 +685,7 @@ export default function AdminPage() {
             <button
               type="submit"
               disabled={authSubmitting}
-              className="w-full py-2.5 px-4 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-sm font-medium transition-colors"
+              className="w-full py-2.5 px-4 rounded-[8px] bg-[var(--color-accent-orange)] hover:bg-[var(--color-accent-orange-dark)] disabled:opacity-50 disabled:cursor-not-allowed text-[var(--color-bg-white)] text-[14px] font-medium"
             >
               {authSubmitting ? "Signing In..." : "Sign In to Admin Panel"}
             </button>
@@ -736,13 +740,13 @@ export default function AdminPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50">
-      <header className="bg-white border-b border-slate-200 sticky top-0 z-10">
+    <div className="min-h-screen bg-[var(--color-bg-subtle)]">
+      <header className="bg-[var(--color-bg-white)] border-b border-[var(--color-surface-border)] sticky top-0 z-10">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-6">
             <div className="flex items-center gap-2.5">
-              <Shield className="w-5 h-5 text-slate-900" />
-              <span className="font-semibold text-slate-900">Exam Admin</span>
+              <Shield className="w-5 h-5 text-[var(--color-accent-purple)]" />
+              <span className="font-semibold text-[var(--color-text-primary)]">Exam Admin</span>
             </div>
 
             <nav className="flex items-center gap-1">
@@ -752,10 +756,10 @@ export default function AdminPage() {
                   setActiveTab("exams");
                   setSelectedSubmission(null);
                 }}
-                className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+                className={`px-3 py-1.5 rounded-[8px] text-[14px] font-medium ${
                   activeTab === "exams"
-                    ? "bg-slate-900 text-white"
-                    : "text-slate-600 hover:bg-slate-100"
+                    ? "bg-[var(--color-accent-purple)] text-[var(--color-bg-white)]"
+                    : "text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)]"
                 }`}
               >
                 Examinations
@@ -767,10 +771,10 @@ export default function AdminPage() {
                   setSelectedExam(null);
                   void loadSubmissions();
                 }}
-                className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+                className={`px-3 py-1.5 rounded-[8px] text-[14px] font-medium ${
                   activeTab === "submissions"
-                    ? "bg-slate-900 text-white"
-                    : "text-slate-600 hover:bg-slate-100"
+                    ? "bg-[var(--color-accent-purple)] text-[var(--color-bg-white)]"
+                    : "text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)]"
                 }`}
               >
                 Submissions
@@ -909,7 +913,7 @@ export default function AdminPage() {
                   <button
                     type="submit"
                     disabled={!uploadFile || uploadStage !== "idle"}
-                    className="inline-flex items-center justify-center gap-2 py-2.5 px-5 rounded-[8px] bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-[var(--color-text-light)] text-[14px] font-medium"
+                    className="inline-flex items-center justify-center gap-2 py-2.5 px-5 rounded-[8px] bg-[var(--color-accent-orange)] hover:bg-[var(--color-accent-orange-dark)] disabled:opacity-50 disabled:cursor-not-allowed text-[var(--color-bg-white)] text-[14px] font-medium shadow-[var(--shadow-sm)]"
                   >
                     {uploadStage !== "idle" ? (
                       <>
