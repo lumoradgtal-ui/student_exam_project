@@ -100,3 +100,23 @@ def require_student(current_user: User = Depends(get_current_user)) -> User:
             detail="Student access required",
         )
     return current_user
+
+
+def require_teacher(current_user: User = Depends(get_current_user)) -> User:
+    """Ensure the authenticated user has the teacher role (or admin)."""
+    if current_user.role not in {"teacher", "admin"}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Teacher access required",
+        )
+    return current_user
+
+
+def require_ceo(current_user: User = Depends(get_current_user)) -> User:
+    """Ensure the authenticated user has the ceo role (or admin)."""
+    if current_user.role not in {"ceo", "admin"}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="CEO access required",
+        )
+    return current_user

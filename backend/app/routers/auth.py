@@ -51,6 +51,20 @@ def student_login(payload: LoginRequest, db: Session = Depends(get_db)):
     return TokenResponse(access_token=token, user=UserOut.model_validate(user))
 
 
+@router.post("/teacher/login", response_model=TokenResponse)
+def teacher_login(payload: LoginRequest, db: Session = Depends(get_db)):
+    user = _authenticate_user(db, payload.identifier, payload.password, expected_role="teacher")
+    token = create_access_token(user_id=user.id, role=user.role)
+    return TokenResponse(access_token=token, user=UserOut.model_validate(user))
+
+
+@router.post("/ceo/login", response_model=TokenResponse)
+def ceo_login(payload: LoginRequest, db: Session = Depends(get_db)):
+    user = _authenticate_user(db, payload.identifier, payload.password, expected_role="ceo")
+    token = create_access_token(user_id=user.id, role=user.role)
+    return TokenResponse(access_token=token, user=UserOut.model_validate(user))
+
+
 @router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
 def register(payload: RegisterRequest, db: Session = Depends(get_db)):
     email_lower = payload.email.strip().lower()
@@ -60,7 +74,8 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
             detail="Email is already registered",
         )
 
-    prefix = "ADM" if payload.role == "admin" else "STU"
+    prefix_map = {"admin": "ADM", "teacher": "TCH", "ceo": "CEO", "student": "STU"}
+    prefix = prefix_map.get(payload.role, "USR")
     if payload.user_code:
         code = payload.user_code.strip()
         if db.query(User).filter(User.user_code == code).first():
@@ -81,6 +96,7 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
         email=email_lower,
         password_hash=hash_password(payload.password),
         role=payload.role,
+        class_level=payload.class_level,
     )
     db.add(user)
     db.commit()

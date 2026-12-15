@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
-from app.routers import admin, auth, student
+from app.routers import admin, auth, ceo, homework, media, student, syllabus
 
 settings = get_settings()
 
@@ -23,6 +23,10 @@ app.add_middleware(
 app.include_router(auth.router)
 app.include_router(admin.router)
 app.include_router(student.router)
+app.include_router(syllabus.router)
+app.include_router(media.router)
+app.include_router(homework.router)
+app.include_router(ceo.router)
 
 
 @app.get("/api/health")

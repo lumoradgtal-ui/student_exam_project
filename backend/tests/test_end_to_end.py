@@ -13,7 +13,7 @@ from app.database import Base, get_db
 from app.main import app
 from app.schemas import ExtractedExamPayload, ExtractedQuestionSchema
 from app.storage import LocalStorageBackend
-from init_db import seed_default_users
+from init_db import seed_default_users, seed_demo_syllabus_and_homework
 
 
 @pytest.fixture()
@@ -28,6 +28,7 @@ def test_env(tmp_path: Path):
 
     db = TestingSessionLocal()
     seed_default_users(db)
+    seed_demo_syllabus_and_homework(db)
     db.close()
 
     def override_get_db():
@@ -414,3 +415,103 @@ def test_full_exam_workflow_all_question_types_and_submission_retrieval(test_env
     assert reviewed_qs[1]["selected_answer"] == "H2O"
     assert reviewed_qs[1]["correct_answer"] == "H2O"
     assert reviewed_qs[2]["selected_answer"] == {"France": "Paris", "Japan": "Tokyo"}
+
+
+def test_smart_school_360_syllabus_homework_correction_and_ceo_analytics(test_env):
+    client, _ = test_env
+
+    teacher_token = _login(client, "/api/auth/teacher/login", "teacher@school.edu", "teacher123")
+    c1_token = _login(client, "/api/auth/student/login", "STU-C1-001", "student123")
+    jee_token = _login(client, "/api/auth/student/login", "STU-JEE-001", "student123")
+    ceo_token = _login(client, "/api/auth/ceo/login", "ceo@school.edu", "ceo123")
+
+    t_headers = {"Authorization": f"Bearer {teacher_token}"}
+    c1_headers = {"Authorization": f"Bearer {c1_token}"}
+    jee_headers = {"Authorization": f"Bearer {jee_token}"}
+    ceo_headers = {"Authorization": f"Bearer {ceo_token}"}
+
+    # 1. Teacher searches digitised NCERT Class 1 & JEE syllabus
+    c1_hits = client.get("/api/syllabus/search?class_level=Class%201&chapter_number=8", headers=t_headers)
+    assert c1_hits.status_code == 200
+    assert len(c1_hits.json()) == 1
+    assert len(c1_hits.json()[0]["questions"]) >= 2
+
+    jee_hits = client.get("/api/syllabus/search?class_level=JEE&q=Projectile", headers=t_headers)
+    assert jee_hits.status_code == 200
+    assert len(jee_hits.json()) == 1
+
+    # 2. Teacher creates Aurax folder & assigns new homework
+    folder_res = client.post("/api/media/folders", headers=t_headers, json={"name": "Board Photos"})
+    assert folder_res.status_code == 201
+    hw_res = client.post(
+        "/api/homework/teacher",
+        headers=t_headers,
+        json={
+            "title": "Class 1 Extra Counting",
+            "class_level": "Class 1",
+            "subject": "Mathematics",
+            "chapter_id": c1_hits.json()[0]["chapter_id"],
+            "instructions": "Count 1 to 20",
+            "selected_questions": c1_hits.json()[0]["questions"][:1],
+            "status": "assigned",
+        },
+    )
+    assert hw_res.status_code == 201
+    hw_id = hw_res.json()["id"]
+
+    # 3. Class 1 student sees notification & submits homework
+    c1_notifs = client.get("/api/homework/notifications", headers=c1_headers)
+    assert c1_notifs.status_code == 200
+    assert len(c1_notifs.json()) >= 1
+
+    sub_res = client.post(
+        f"/api/homework/student/{hw_id}/submit",
+        headers=c1_headers,
+        json={"answer_text": "1, 2, 3, ... 19"},
+    )
+    assert sub_res.status_code == 200
+    assert sub_res.json()["status"] == "submitted"
+    sub_id = sub_res.json()["id"]
+
+    # 4. Teacher requests correction -> student gets notification & resubmits -> teacher marks completed
+    corr_res = client.post(
+        f"/api/homework/teacher/submissions/{sub_id}/review",
+        headers=t_headers,
+        json={
+            "action": "request_correction",
+            "pending_highlights": "Missed 20 at the end!",
+            "teacher_feedback": "Almost there, add 20.",
+        },
+    )
+    assert corr_res.status_code == 200
+    assert corr_res.json()["status"] == "correction_required"
+
+    resub_res = client.post(
+        f"/api/homework/student/{hw_id}/submit",
+        headers=c1_headers,
+        json={"answer_text": "1, 2, 3, ... 19, 20"},
+    )
+    assert resub_res.status_code == 200
+    assert len(resub_res.json()["submission_history"]) == 1
+
+    done_res = client.post(
+        f"/api/homework/teacher/submissions/{sub_id}/review",
+        headers=t_headers,
+        json={"action": "mark_completed", "teacher_feedback": "Well done!"},
+    )
+    assert done_res.status_code == 200
+    assert done_res.json()["status"] == "completed"
+
+    # 5. JEE student submits JEE homework
+    jee_hws = client.get("/api/homework/student", headers=jee_headers)
+    assert jee_hws.status_code == 200
+    assert len(jee_hws.json()) >= 1
+
+    # 6. CEO analytics reflects digitised books, Class 1 & JEE breakdown, and completed submission
+    ceo_res = client.get("/api/ceo/analytics", headers=ceo_headers)
+    assert ceo_res.status_code == 200
+    ceo_data = ceo_res.json()
+    assert ceo_data["total_books"] == 2
+    assert ceo_data["status_counts"]["completed"] >= 1
+    assert any(c["class_level"] == "Class 1" for c in ceo_data["by_class"])
+    assert any(c["class_level"] == "JEE" for c in ceo_data["by_class"])

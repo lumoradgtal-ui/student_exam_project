@@ -1,0 +1,1100 @@
+import React, { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import {
+  BookOpen,
+  CheckCircle2,
+  ClipboardCheck,
+  Eye,
+  FolderPlus,
+  Image as ImageIcon,
+  Layers,
+  LogOut,
+  Plus,
+  Search,
+  Send,
+  Sparkles,
+  Upload,
+} from "lucide-react";
+import { authApi, getMediaFileUrl, homeworkApi, mediaApi, syllabusApi } from "../api/client";
+import { useAuth } from "../context/AuthContext";
+import type {
+  Homework,
+  HomeworkSubmission,
+  MediaAsset,
+  MediaFolder,
+  SyllabusQuestion,
+  SyllabusSearchHit,
+} from "../types";
+
+const HW_STATUS_BADGES: Record<string, string> = {
+  pending: "bg-[var(--color-bg-muted)] text-[var(--color-text-secondary)]",
+  submitted: "bg-[var(--color-surface-blue)] text-[var(--color-text-primary)]",
+  correction_required: "bg-[var(--color-bg-cream)] text-[var(--color-text-primary)]",
+  completed: "bg-[var(--color-bg-mint)] text-[var(--color-text-primary)]",
+};
+
+export default function TeacherPage() {
+  const { user, isLoading, setSession, logout } = useAuth();
+
+  // Auth state
+  const [identifier, setIdentifier] = useState("");
+  const [password, setPassword] = useState("");
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authSubmitting, setAuthSubmitting] = useState(false);
+
+  // Navigation tabs
+  const [activeTab, setActiveTab] = useState<"assign" | "submissions" | "library">("assign");
+  const [bannerError, setBannerError] = useState<string | null>(null);
+  const [bannerSuccess, setBannerSuccess] = useState<string | null>(null);
+
+  // Syllabus search state
+  const [filterClass, setFilterClass] = useState("");
+  const [filterSubject, setFilterSubject] = useState("");
+  const [filterChapter, setFilterChapter] = useState<string>("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchHits, setSearchHits] = useState<SyllabusSearchHit[]>([]);
+  const [searching, setSearching] = useState(false);
+
+  // Homework builder state
+  const [selectedChapter, setSelectedChapter] = useState<SyllabusSearchHit | null>(null);
+  const [selectedQuestions, setSelectedQuestions] = useState<SyllabusQuestion[]>([]);
+  const [hwTitle, setHwTitle] = useState("");
+  const [hwInstructions, setHwInstructions] = useState("");
+  const [hwDeadline, setHwDeadline] = useState("");
+  const [hwAttachments, setHwAttachments] = useState<
+    Array<{ title: string; file_path: string; mime_type?: string | null }>
+  >([]);
+  const [showConfirmModal, setShowConfirmModal] = useState(false);
+  const [assigning, setAssigning] = useState(false);
+
+  // Aurax Media Library state
+  const [folders, setFolders] = useState<MediaFolder[]>([]);
+  const [newFolderName, setNewFolderName] = useState("");
+  const [uploadFolderId, setUploadFolderId] = useState<string>("");
+  const [uploadingMedia, setUploadingMedia] = useState(false);
+
+  // Track & Review state
+  const [homeworks, setHomeworks] = useState<Homework[]>([]);
+  const [selectedHomework, setSelectedHomework] = useState<Homework | null>(null);
+  const [submissions, setSubmissions] = useState<HomeworkSubmission[]>([]);
+  const [reviewTarget, setReviewTarget] = useState<HomeworkSubmission | null>(null);
+  const [feedbackText, setFeedbackText] = useState("");
+  const [pendingHighlights, setPendingHighlights] = useState("");
+  const [resubmitDate, setResubmitDate] = useState("");
+  const [reviewSubmitting, setReviewSubmitting] = useState(false);
+
+  const runSearch = async () => {
+    setSearching(true);
+    try {
+      const hits = await syllabusApi.search({
+        class_level: filterClass || undefined,
+        subject: filterSubject || undefined,
+        chapter_number: filterChapter ? Number(filterChapter) : "",
+        q: searchQuery || undefined,
+      });
+      setSearchHits(hits);
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Failed to search syllabus");
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const loadLibrary = async () => {
+    try {
+      const list = await mediaApi.listFolders();
+      setFolders(list);
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Failed to load Aurax library");
+    }
+  };
+
+  const loadTeacherHomeworks = async () => {
+    try {
+      const list = await homeworkApi.listTeacherHomeworks();
+      setHomeworks(list);
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Failed to load homeworks");
+    }
+  };
+
+  useEffect(() => {
+    if (user && (user.role === "teacher" || user.role === "admin")) {
+      void runSearch();
+      void loadLibrary();
+      void loadTeacherHomeworks();
+    }
+  }, [user]);
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+    setAuthSubmitting(true);
+    try {
+      const res = await authApi.teacherLogin(identifier, password);
+      setSession(res);
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : "Teacher login failed");
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const toggleQuestion = (hit: SyllabusSearchHit, q: SyllabusQuestion) => {
+    if (!selectedChapter || selectedChapter.chapter_id !== hit.chapter_id) {
+      setSelectedChapter(hit);
+      setSelectedQuestions([q]);
+      if (!hwTitle) {
+        setHwTitle(`${hit.subject}: Chapter ${hit.chapter_number} - ${hit.chapter_title}`);
+      }
+      return;
+    }
+    const exists = selectedQuestions.some((item) => item.id === q.id);
+    if (exists) {
+      setSelectedQuestions((prev) => prev.filter((item) => item.id !== q.id));
+    } else {
+      setSelectedQuestions((prev) => [...prev, q]);
+    }
+  };
+
+  const handleDirectPhotoUpload = async (file: File | null) => {
+    if (!file) return;
+    setUploadingMedia(true);
+    setBannerError(null);
+    try {
+      const asset = await mediaApi.uploadAsset(
+        file,
+        file.name,
+        uploadFolderId ? Number(uploadFolderId) : null
+      );
+      setHwAttachments((prev) => [
+        ...prev,
+        { title: asset.title, file_path: asset.file_path, mime_type: asset.mime_type },
+      ]);
+      await loadLibrary();
+      setBannerSuccess(`Uploaded "${asset.title}" and attached to homework.`);
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Photo upload failed");
+    } finally {
+      setUploadingMedia(false);
+    }
+  };
+
+  const attachFromLibrary = (asset: MediaAsset) => {
+    if (hwAttachments.some((a) => a.file_path === asset.file_path)) return;
+    setHwAttachments((prev) => [
+      ...prev,
+      { title: asset.title, file_path: asset.file_path, mime_type: asset.mime_type },
+    ]);
+  };
+
+  const handleAssignHomework = async () => {
+    if (!hwTitle.trim()) {
+      setBannerError("Please enter a homework title.");
+      return;
+    }
+    const classLevel = selectedChapter?.class_level || filterClass || "Class 1";
+    const subject = selectedChapter?.subject || filterSubject || "Mathematics";
+
+    setAssigning(true);
+    setBannerError(null);
+    try {
+      await homeworkApi.createHomework({
+        title: hwTitle.trim(),
+        class_level: classLevel,
+        subject,
+        chapter_id: selectedChapter?.chapter_id ?? null,
+        instructions: hwInstructions.trim() || undefined,
+        selected_questions: selectedQuestions.map((q) => ({
+          question_number: q.question_number,
+          question_type: q.question_type,
+          question_text: q.question_text,
+          options: q.options,
+          marks: q.marks,
+          page_reference: q.page_reference,
+        })),
+        attachments: hwAttachments,
+        deadline: hwDeadline ? new Date(hwDeadline).toISOString() : null,
+        status: "assigned",
+      });
+      setShowConfirmModal(false);
+      setSelectedQuestions([]);
+      setHwAttachments([]);
+      setHwInstructions("");
+      setHwTitle("");
+      setBannerSuccess(`Homework assigned to ${classLevel} students!`);
+      await loadTeacherHomeworks();
+      setActiveTab("submissions");
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Failed to assign homework");
+    } finally {
+      setAssigning(false);
+    }
+  };
+
+  const openSubmissionsForHomework = async (hw: Homework) => {
+    setSelectedHomework(hw);
+    setReviewTarget(null);
+    try {
+      const list = await homeworkApi.listSubmissions(hw.id);
+      setSubmissions(list);
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Failed to load submissions");
+    }
+  };
+
+  const handleReviewSubmit = async (action: "request_correction" | "mark_completed") => {
+    if (!reviewTarget) return;
+    setReviewSubmitting(true);
+    setBannerError(null);
+    try {
+      await homeworkApi.reviewSubmission(reviewTarget.id, {
+        action,
+        teacher_feedback: feedbackText.trim() || undefined,
+        pending_highlights: action === "request_correction" ? pendingHighlights.trim() || undefined : undefined,
+        resubmission_deadline:
+          action === "request_correction" && resubmitDate
+            ? new Date(resubmitDate).toISOString()
+            : null,
+      });
+      setBannerSuccess(
+        action === "mark_completed"
+          ? `Marked ${reviewTarget.student_name}'s homework as Completed!`
+          : `Sent correction request to ${reviewTarget.student_name}.`
+      );
+      setReviewTarget(null);
+      setFeedbackText("");
+      setPendingHighlights("");
+      setResubmitDate("");
+      if (selectedHomework) {
+        await openSubmissionsForHomework(selectedHomework);
+      }
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Failed to submit review");
+    } finally {
+      setReviewSubmitting(false);
+    }
+  };
+
+  const handleCreateFolder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newFolderName.trim()) return;
+    try {
+      await mediaApi.createFolder(newFolderName.trim());
+      setNewFolderName("");
+      await loadLibrary();
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Failed to create folder");
+    }
+  };
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[var(--color-bg-subtle)] text-[var(--color-text-muted)]">
+        Loading...
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="min-h-screen flex flex-col justify-center items-center bg-[var(--color-bg-subtle)] px-4 py-12">
+        <div className="w-full max-w-md bg-[var(--color-bg-white)] rounded-[16px] border border-[var(--color-surface-border)] shadow-[var(--shadow-md)] p-8">
+          <div className="flex items-center gap-3 mb-6">
+            <div className="p-2.5 rounded-[8px] bg-[var(--color-surface-lavender)] text-[var(--color-accent-purple)]">
+              <BookOpen className="w-6 h-6" />
+            </div>
+            <div>
+              <h1 className="text-[20px] font-semibold text-[var(--color-text-primary)]">
+                Teacher Dashboard Login
+              </h1>
+              <p className="text-[14px] text-[var(--color-text-muted)]">
+                Search digitised syllabus, assign &amp; review homework
+              </p>
+            </div>
+          </div>
+
+          {authError && (
+            <div className="mb-4 p-3 rounded-[8px] bg-[var(--color-surface-pink)] border border-[var(--color-accent-orange-dark)] text-[14px] text-[var(--color-text-primary)]">
+              {authError}
+            </div>
+          )}
+
+          <form onSubmit={handleLogin} className="space-y-4">
+            <div>
+              <label className="block text-[14px] font-medium text-[var(--color-text-secondary)] mb-1">
+                Teacher Email or ID
+              </label>
+              <input
+                type="text"
+                required
+                value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)}
+                placeholder="teacher@school.edu or TCH-001"
+                className="w-full px-3.5 py-2.5 rounded-[8px] border border-[var(--color-surface-border)] text-[14px]"
+              />
+            </div>
+            <div>
+              <label className="block text-[14px] font-medium text-[var(--color-text-secondary)] mb-1">
+                Password
+              </label>
+              <input
+                type="password"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Enter password"
+                className="w-full px-3.5 py-2.5 rounded-[8px] border border-[var(--color-surface-border)] text-[14px]"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={authSubmitting}
+              className="w-full py-2.5 px-4 rounded-[8px] bg-[var(--color-accent-purple)] hover:bg-[var(--color-accent-indigo)] disabled:opacity-50 text-[var(--color-bg-white)] text-[14px] font-medium"
+            >
+              {authSubmitting ? "Signing In..." : "Sign In as Teacher"}
+            </button>
+          </form>
+
+          <div className="mt-5 pt-4 border-t border-[var(--color-bg-muted)] flex items-center justify-between gap-3 text-[12px] text-[var(--color-text-muted)]">
+            <div>
+              <span className="font-medium text-[var(--color-text-primary)]">Demo Teacher:</span>{" "}
+              <code>teacher@school.edu</code> / <code>teacher123</code>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setIdentifier("teacher@school.edu");
+                setPassword("teacher123");
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[6px] bg-[var(--color-surface-lavender)] text-[var(--color-text-primary)] font-medium"
+            >
+              <Sparkles className="w-3 h-3 text-[var(--color-accent-purple)]" />
+              Auto-fill
+            </button>
+          </div>
+        </div>
+        <div className="mt-6 flex gap-4 text-[14px] text-[var(--color-text-muted)]">
+          <Link to="/" className="text-[var(--color-accent-purple)] hover:underline">
+            Student Portal
+          </Link>
+          <span>&middot;</span>
+          <Link to="/ceo" className="text-[var(--color-accent-purple)] hover:underline">
+            CEO Dashboard
+          </Link>
+          <span>&middot;</span>
+          <Link to="/admin" className="text-[var(--color-accent-purple)] hover:underline">
+            Admin Panel
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  if (user.role !== "teacher" && user.role !== "admin") {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[var(--color-bg-subtle)] px-4">
+        <div className="max-w-md w-full bg-[var(--color-bg-white)] border border-[var(--color-surface-border)] rounded-[16px] p-6 text-center shadow-[var(--shadow-md)]">
+          <h2 className="text-[18px] font-semibold text-[var(--color-text-primary)]">
+            Teacher Access Required
+          </h2>
+          <p className="text-[14px] text-[var(--color-text-secondary)] mt-1 mb-5">
+            Please sign in with a Teacher account to access <code>/teacher</code>.
+          </p>
+          <div className="flex gap-3 justify-center">
+            <Link
+              to="/"
+              className="px-4 py-2 rounded-[8px] bg-[var(--color-accent-orange)] text-[var(--color-bg-white)] text-[14px] font-medium"
+            >
+              Student Home
+            </Link>
+            <button
+              onClick={logout}
+              className="px-4 py-2 rounded-[8px] border border-[var(--color-surface-border)] text-[14px] font-medium"
+            >
+              Sign Out
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[var(--color-bg-subtle)]">
+      <header className="bg-[var(--color-bg-white)] border-b border-[var(--color-surface-border)] sticky top-0 z-10">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-5">
+            <div className="flex items-center gap-2">
+              <BookOpen className="w-5 h-5 text-[var(--color-accent-purple)]" />
+              <span className="font-semibold text-[var(--color-text-primary)]">
+                Smart School 360° · Teacher
+              </span>
+            </div>
+            <nav className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setActiveTab("assign")}
+                className={`px-3 py-1.5 rounded-[8px] text-[14px] font-medium ${
+                  activeTab === "assign"
+                    ? "bg-[var(--color-accent-purple)] text-[var(--color-bg-white)]"
+                    : "text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)]"
+                }`}
+              >
+                Search &amp; Assign
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab("submissions");
+                  void loadTeacherHomeworks();
+                }}
+                className={`px-3 py-1.5 rounded-[8px] text-[14px] font-medium ${
+                  activeTab === "submissions"
+                    ? "bg-[var(--color-accent-purple)] text-[var(--color-bg-white)]"
+                    : "text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)]"
+                }`}
+              >
+                Submissions &amp; Review
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("library")}
+                className={`px-3 py-1.5 rounded-[8px] text-[14px] font-medium ${
+                  activeTab === "library"
+                    ? "bg-[var(--color-accent-purple)] text-[var(--color-bg-white)]"
+                    : "text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)]"
+                }`}
+              >
+                Aurax Library
+              </button>
+            </nav>
+          </div>
+          <div className="flex items-center gap-3">
+            <div className="text-right hidden sm:block">
+              <div className="text-[14px] font-medium text-[var(--color-text-primary)]">
+                {user.name}
+              </div>
+              <div className="text-[12px] text-[var(--color-text-muted)]">{user.user_code}</div>
+            </div>
+            <button
+              onClick={logout}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] border border-[var(--color-surface-border)] text-[12px] font-medium hover:bg-[var(--color-bg-muted)]"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              Sign Out
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+        {bannerError && (
+          <div className="p-4 rounded-[8px] bg-[var(--color-surface-pink)] border border-[var(--color-accent-orange-dark)] text-[14px] flex justify-between">
+            <span>{bannerError}</span>
+            <button onClick={() => setBannerError(null)} className="underline text-[12px]">
+              Dismiss
+            </button>
+          </div>
+        )}
+        {bannerSuccess && (
+          <div className="p-4 rounded-[8px] bg-[var(--color-bg-mint)] border border-[var(--color-surface-border)] text-[14px] flex justify-between">
+            <span>{bannerSuccess}</span>
+            <button onClick={() => setBannerSuccess(null)} className="underline text-[12px]">
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {/* TAB 1: SEARCH SYLLABUS & ASSIGN HOMEWORK */}
+        {activeTab === "assign" && (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            {/* Left 2 cols: Digitised Syllabus Search */}
+            <div className="lg:col-span-2 space-y-5">
+              <section className="bg-[var(--color-bg-white)] rounded-[16px] border border-[var(--color-surface-border)] shadow-[var(--shadow-sm)] p-5">
+                <h2 className="text-[18px] font-semibold text-[var(--color-text-primary)] mb-3">
+                  Search Digitised Syllabus (NCERT &amp; Dynamic)
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                  <select
+                    value={filterClass}
+                    onChange={(e) => setFilterClass(e.target.value)}
+                    className="px-3 py-2 rounded-[8px] border border-[var(--color-surface-border)] bg-[var(--color-bg-white)] text-[14px]"
+                  >
+                    <option value="">All Classes</option>
+                    <option value="Class 1">Class 1 (NCERT)</option>
+                    <option value="JEE">JEE Preparation</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={filterSubject}
+                    onChange={(e) => setFilterSubject(e.target.value)}
+                    placeholder="Subject (e.g. Mathematics)"
+                    className="px-3 py-2 rounded-[8px] border border-[var(--color-surface-border)] text-[14px]"
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    value={filterChapter}
+                    onChange={(e) => setFilterChapter(e.target.value)}
+                    placeholder="Chapter # (e.g. 8)"
+                    className="px-3 py-2 rounded-[8px] border border-[var(--color-surface-border)] text-[14px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={runSearch}
+                    disabled={searching}
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-[8px] bg-[var(--color-accent-purple)] hover:bg-[var(--color-accent-indigo)] text-[var(--color-bg-white)] text-[14px] font-medium"
+                  >
+                    <Search className="w-4 h-4" />
+                    {searching ? "Searching..." : "Search"}
+                  </button>
+                </div>
+                <div className="mt-3">
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && void runSearch()}
+                    placeholder="Search chapter title or question keywords..."
+                    className="w-full px-3.5 py-2 rounded-[8px] border border-[var(--color-surface-border)] text-[14px]"
+                  />
+                </div>
+              </section>
+
+              {searchHits.length === 0 ? (
+                <div className="bg-[var(--color-bg-white)] rounded-[16px] border border-[var(--color-surface-border)] p-8 text-center text-[14px] text-[var(--color-text-muted)]">
+                  No matching chapters found. Try clearing filters or ask Admin to upload a textbook.
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {searchHits.map((hit) => (
+                    <div
+                      key={hit.chapter_id}
+                      className="bg-[var(--color-bg-white)] rounded-[16px] border border-[var(--color-surface-border)] shadow-[var(--shadow-sm)] p-5 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="px-2.5 py-0.5 rounded-[50px] text-[12px] font-medium bg-[var(--color-surface-blue)] text-[var(--color-text-primary)]">
+                              {hit.class_level}
+                            </span>
+                            <span className="px-2.5 py-0.5 rounded-[50px] text-[12px] font-medium bg-[var(--color-surface-lavender)] text-[var(--color-text-primary)]">
+                              {hit.subject}
+                            </span>
+                            <span className="text-[12px] text-[var(--color-text-muted)]">
+                              {hit.book_title}
+                            </span>
+                          </div>
+                          <h3 className="text-[16px] font-semibold text-[var(--color-text-primary)] mt-1.5">
+                            Chapter {hit.chapter_number}: {hit.chapter_title}
+                          </h3>
+                        </div>
+                      </div>
+                      {hit.content_summary && (
+                        <p className="text-[12px] text-[var(--color-text-secondary)]">
+                          {hit.content_summary}
+                        </p>
+                      )}
+
+                      <div className="space-y-2 pt-2 border-t border-[var(--color-bg-muted)]">
+                        {hit.questions.map((q) => {
+                          const checked =
+                            selectedChapter?.chapter_id === hit.chapter_id &&
+                            selectedQuestions.some((sq) => sq.id === q.id);
+                          return (
+                            <label
+                              key={q.id}
+                              className={`flex items-start gap-3 p-3 rounded-[8px] border cursor-pointer ${
+                                checked
+                                  ? "border-[var(--color-accent-purple)] bg-[var(--color-surface-lavender)]"
+                                  : "border-[var(--color-surface-border)] hover:bg-[var(--color-bg-subtle)]"
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleQuestion(hit, q)}
+                                className="mt-1 h-4 w-4 accent-[var(--color-accent-purple)]"
+                              />
+                              <div className="flex-1 text-[14px]">
+                                <div className="font-medium text-[var(--color-text-primary)]">
+                                  Q{q.question_number}. {q.question_text}
+                                </div>
+                                <div className="text-[12px] text-[var(--color-text-muted)] mt-0.5">
+                                  {q.question_type.replace(/_/g, " ")} &middot; {q.marks ?? 1} Marks
+                                  {q.page_reference ? ` · ${q.page_reference}` : ""}
+                                </div>
+                              </div>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Right col: Homework Draft & Aurax Attachments */}
+            <div className="space-y-4">
+              <div className="bg-[var(--color-bg-white)] rounded-[16px] border border-[var(--color-surface-border)] shadow-[var(--shadow-md)] p-5 space-y-4 sticky top-20">
+                <h2 className="text-[18px] font-semibold text-[var(--color-text-primary)]">
+                  Homework Builder
+                </h2>
+                <div>
+                  <label className="block text-[12px] font-medium text-[var(--color-text-secondary)] mb-1">
+                    Homework Title
+                  </label>
+                  <input
+                    type="text"
+                    value={hwTitle}
+                    onChange={(e) => setHwTitle(e.target.value)}
+                    placeholder="e.g. Chapter 8 Practice"
+                    className="w-full px-3 py-2 rounded-[8px] border border-[var(--color-surface-border)] text-[14px]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[12px] font-medium text-[var(--color-text-secondary)] mb-1">
+                    Teacher Notes / Instructions
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={hwInstructions}
+                    onChange={(e) => setHwInstructions(e.target.value)}
+                    placeholder="Add instructions for students..."
+                    className="w-full px-3 py-2 rounded-[8px] border border-[var(--color-surface-border)] text-[14px]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[12px] font-medium text-[var(--color-text-secondary)] mb-1">
+                    Submission Deadline
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={hwDeadline}
+                    onChange={(e) => setHwDeadline(e.target.value)}
+                    className="w-full px-3 py-2 rounded-[8px] border border-[var(--color-surface-border)] text-[14px]"
+                  />
+                </div>
+
+                {/* Selected Questions Count */}
+                <div className="p-3 rounded-[8px] bg-[var(--color-bg-subtle)] border border-[var(--color-surface-border)] text-[12px]">
+                  <span className="font-semibold text-[var(--color-text-primary)]">
+                    {selectedQuestions.length}
+                  </span>{" "}
+                  syllabus question(s) selected
+                  {selectedChapter && (
+                    <span className="block text-[var(--color-text-muted)] mt-0.5">
+                      {selectedChapter.class_level} · {selectedChapter.subject} · Ch.{" "}
+                      {selectedChapter.chapter_number}
+                    </span>
+                  )}
+                </div>
+
+                {/* Upload Photo / Pick from Aurax Library */}
+                <div className="space-y-2">
+                  <label className="block text-[12px] font-medium text-[var(--color-text-secondary)]">
+                    Attach Photo or Aurax Library Image
+                  </label>
+                  <label className="flex items-center justify-center gap-2 px-3 py-2 rounded-[8px] border border-dashed border-[var(--color-accent-purple)] bg-[var(--color-surface-lavender)] text-[12px] font-medium cursor-pointer hover:opacity-90">
+                    <Upload className="w-4 h-4 text-[var(--color-accent-purple)]" />
+                    {uploadingMedia ? "Uploading..." : "Upload Photo / Screenshot"}
+                    <input
+                      type="file"
+                      accept=".png,.jpg,.jpeg,.webp,.pdf"
+                      className="hidden"
+                      onChange={(e) => void handleDirectPhotoUpload(e.target.files?.[0] || null)}
+                    />
+                  </label>
+
+                  {folders.some((f) => f.assets.length > 0) && (
+                    <div className="max-h-32 overflow-y-auto space-y-1 border border-[var(--color-surface-border)] rounded-[8px] p-2">
+                      <div className="text-[11px] font-medium text-[var(--color-text-muted)]">
+                        Quick-pick from Aurax Folders:
+                      </div>
+                      {folders.flatMap((f) =>
+                        f.assets.map((asset) => (
+                          <button
+                            key={asset.id}
+                            type="button"
+                            onClick={() => attachFromLibrary(asset)}
+                            className="w-full text-left px-2 py-1 rounded-[4px] hover:bg-[var(--color-bg-muted)] text-[12px] flex items-center gap-1.5"
+                          >
+                            <ImageIcon className="w-3.5 h-3.5 text-[var(--color-accent-blue)] shrink-0" />
+                            <span className="truncate">
+                              [{f.name}] {asset.title}
+                            </span>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  )}
+
+                  {hwAttachments.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {hwAttachments.map((att, i) => (
+                        <span
+                          key={i}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[50px] bg-[var(--color-bg-mint)] text-[12px]"
+                        >
+                          {att.title}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setHwAttachments((prev) => prev.filter((_, idx) => idx !== i))
+                            }
+                            className="ml-1 font-bold"
+                          >
+                            &times;
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowConfirmModal(true)}
+                  disabled={!hwTitle.trim()}
+                  className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-[8px] bg-[var(--color-accent-orange)] hover:bg-[var(--color-accent-orange-dark)] disabled:opacity-50 text-[var(--color-bg-white)] text-[14px] font-medium"
+                >
+                  <Send className="w-4 h-4" />
+                  Review &amp; Assign Homework
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 2: SUBMISSIONS & CORRECTION REVIEW */}
+        {activeTab === "submissions" && (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="bg-[var(--color-bg-white)] rounded-[16px] border border-[var(--color-surface-border)] shadow-[var(--shadow-sm)] p-5 space-y-3">
+              <h2 className="text-[16px] font-semibold text-[var(--color-text-primary)]">
+                Assigned Homeworks ({homeworks.length})
+              </h2>
+              {homeworks.map((hw) => (
+                <button
+                  key={hw.id}
+                  type="button"
+                  onClick={() => void openSubmissionsForHomework(hw)}
+                  className={`w-full text-left p-3.5 rounded-[8px] border ${
+                    selectedHomework?.id === hw.id
+                      ? "border-[var(--color-accent-purple)] bg-[var(--color-surface-lavender)]"
+                      : "border-[var(--color-surface-border)] hover:bg-[var(--color-bg-subtle)]"
+                  }`}
+                >
+                  <div className="text-[14px] font-semibold text-[var(--color-text-primary)]">
+                    {hw.title}
+                  </div>
+                  <div className="text-[12px] text-[var(--color-text-muted)] mt-1">
+                    {hw.class_level} &middot; {hw.subject}
+                  </div>
+                </button>
+              ))}
+            </div>
+
+            <div className="lg:col-span-2 space-y-4">
+              {!selectedHomework ? (
+                <div className="bg-[var(--color-bg-white)] rounded-[16px] border border-[var(--color-surface-border)] p-10 text-center text-[14px] text-[var(--color-text-muted)]">
+                  Select an assigned homework on the left to review student submissions.
+                </div>
+              ) : (
+                <div className="bg-[var(--color-bg-white)] rounded-[16px] border border-[var(--color-surface-border)] shadow-[var(--shadow-sm)] p-5 space-y-4">
+                  <div className="flex items-center justify-between border-b border-[var(--color-bg-muted)] pb-3">
+                    <div>
+                      <h3 className="text-[18px] font-semibold text-[var(--color-text-primary)]">
+                        {selectedHomework.title}
+                      </h3>
+                      <p className="text-[12px] text-[var(--color-text-muted)]">
+                        {selectedHomework.class_level} · {submissions.length} student(s)
+                      </p>
+                    </div>
+                  </div>
+
+                  {submissions.map((sub) => (
+                    <div
+                      key={sub.id}
+                      className="p-4 rounded-[8px] border border-[var(--color-surface-border)] space-y-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <span className="font-semibold text-[14px] text-[var(--color-text-primary)]">
+                            {sub.student_name}
+                          </span>{" "}
+                          <span className="text-[12px] text-[var(--color-text-muted)]">
+                            ({sub.student_code})
+                          </span>
+                        </div>
+                        <span
+                          className={`px-2.5 py-0.5 rounded-[50px] text-[12px] font-medium ${
+                            HW_STATUS_BADGES[sub.status] || HW_STATUS_BADGES.pending
+                          }`}
+                        >
+                          {sub.status.replace(/_/g, " ")}
+                        </span>
+                      </div>
+
+                      {sub.answer_text && (
+                        <div className="p-3 rounded-[8px] bg-[var(--color-bg-subtle)] text-[14px] whitespace-pre-wrap">
+                          {sub.answer_text}
+                        </div>
+                      )}
+
+                      {sub.uploaded_files && sub.uploaded_files.length > 0 && (
+                        <div className="flex flex-wrap gap-3">
+                          {sub.uploaded_files.map((f, idx) => (
+                            <a
+                              key={idx}
+                              href={getMediaFileUrl(f.file_path)}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-[var(--color-surface-blue)] text-[12px] font-medium text-[var(--color-text-primary)]"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              {f.title}
+                            </a>
+                          ))}
+                        </div>
+                      )}
+
+                      {sub.status !== "pending" && (
+                        <div className="flex flex-wrap gap-2 pt-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReviewTarget(sub);
+                              setFeedbackText(sub.teacher_feedback || "");
+                              setPendingHighlights(sub.pending_highlights || "");
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] border border-[var(--color-accent-orange)] bg-[var(--color-bg-cream)] text-[12px] font-medium text-[var(--color-text-primary)]"
+                          >
+                            <ClipboardCheck className="w-3.5 h-3.5" />
+                            Review / Request Correction
+                          </button>
+                          {sub.status !== "completed" && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                setReviewTarget(sub);
+                                await handleReviewSubmit("mark_completed");
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-[var(--color-bg-mint)] text-[12px] font-medium text-[var(--color-text-primary)]"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              Mark Completed
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* TAB 3: AURAX MEDIA LIBRARY */}
+        {activeTab === "library" && (
+          <div className="space-y-6">
+            <div className="bg-[var(--color-bg-white)] rounded-[16px] border border-[var(--color-surface-border)] shadow-[var(--shadow-sm)] p-5 flex flex-wrap items-end justify-between gap-4">
+              <form onSubmit={handleCreateFolder} className="flex items-end gap-3">
+                <div>
+                  <label className="block text-[12px] font-medium text-[var(--color-text-secondary)] mb-1">
+                    New Aurax Library Folder
+                  </label>
+                  <input
+                    type="text"
+                    value={newFolderName}
+                    onChange={(e) => setNewFolderName(e.target.value)}
+                    placeholder="e.g. Geometry Diagrams"
+                    className="px-3 py-2 rounded-[8px] border border-[var(--color-surface-border)] text-[14px]"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[8px] bg-[var(--color-accent-purple)] text-[var(--color-bg-white)] text-[14px] font-medium"
+                >
+                  <FolderPlus className="w-4 h-4" />
+                  Create Folder
+                </button>
+              </form>
+
+              <div className="flex items-end gap-3">
+                <div>
+                  <label className="block text-[12px] font-medium text-[var(--color-text-secondary)] mb-1">
+                    Upload to Folder
+                  </label>
+                  <select
+                    value={uploadFolderId}
+                    onChange={(e) => setUploadFolderId(e.target.value)}
+                    className="px-3 py-2 rounded-[8px] border border-[var(--color-surface-border)] bg-[var(--color-bg-white)] text-[14px]"
+                  >
+                    <option value="">Select folder...</option>
+                    {folders.map((f) => (
+                      <option key={f.id} value={String(f.id)}>
+                        {f.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <label className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[8px] bg-[var(--color-accent-orange)] text-[var(--color-bg-white)] text-[14px] font-medium cursor-pointer">
+                  <Plus className="w-4 h-4" />
+                  Upload Image / PDF
+                  <input
+                    type="file"
+                    accept=".png,.jpg,.jpeg,.webp,.pdf"
+                    className="hidden"
+                    onChange={(e) => void handleDirectPhotoUpload(e.target.files?.[0] || null)}
+                  />
+                </label>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {folders.map((folder) => (
+                <div
+                  key={folder.id}
+                  className="bg-[var(--color-bg-white)] rounded-[16px] border border-[var(--color-surface-border)] p-5 space-y-3"
+                >
+                  <div className="flex items-center gap-2 font-semibold text-[16px] text-[var(--color-text-primary)]">
+                    <Layers className="w-4 h-4 text-[var(--color-accent-purple)]" />
+                    {folder.name} ({folder.assets.length})
+                  </div>
+                  {folder.assets.length === 0 ? (
+                    <p className="text-[12px] text-[var(--color-text-muted)]">No assets yet.</p>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2">
+                      {folder.assets.map((asset) => (
+                        <a
+                          key={asset.id}
+                          href={getMediaFileUrl(asset.file_path)}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="p-2 rounded-[8px] border border-[var(--color-surface-border)] hover:bg-[var(--color-bg-subtle)] text-[12px] truncate flex items-center gap-1.5"
+                        >
+                          <ImageIcon className="w-3.5 h-3.5 text-[var(--color-accent-blue)] shrink-0" />
+                          <span className="truncate">{asset.title}</span>
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Confirm Assignment Modal */}
+      {showConfirmModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#01202B]/40 px-4">
+          <div className="bg-[var(--color-bg-white)] rounded-[16px] max-w-lg w-full p-6 shadow-[var(--shadow-xl)] border border-[var(--color-surface-border)] space-y-4">
+            <h2 className="text-[18px] font-semibold text-[var(--color-text-primary)]">
+              Confirm &amp; Assign Homework
+            </h2>
+            <div className="p-3.5 rounded-[8px] bg-[var(--color-bg-subtle)] border border-[var(--color-surface-border)] text-[14px] space-y-1">
+              <div className="font-semibold">{hwTitle}</div>
+              <div className="text-[12px] text-[var(--color-text-muted)]">
+                Class: {selectedChapter?.class_level || filterClass || "Class 1"} · Questions:{" "}
+                {selectedQuestions.length} · Attachments: {hwAttachments.length}
+              </div>
+              {hwInstructions && <p className="text-[12px] mt-1">{hwInstructions}</p>}
+            </div>
+            <div className="flex justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setShowConfirmModal(false)}
+                className="px-4 py-2 rounded-[8px] border border-[var(--color-surface-border)] text-[14px]"
+              >
+                Edit
+              </button>
+              <button
+                type="button"
+                disabled={assigning}
+                onClick={handleAssignHomework}
+                className="px-4 py-2 rounded-[8px] bg-[var(--color-accent-orange)] hover:bg-[var(--color-accent-orange-dark)] text-[var(--color-bg-white)] text-[14px] font-medium"
+              >
+                {assigning ? "Assigning..." : "Confirm & Notify Students"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Teacher Review / Request Correction Modal */}
+      {reviewTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#01202B]/40 px-4">
+          <div className="bg-[var(--color-bg-white)] rounded-[16px] max-w-lg w-full p-6 shadow-[var(--shadow-xl)] border border-[var(--color-surface-border)] space-y-4">
+            <h2 className="text-[18px] font-semibold text-[var(--color-text-primary)]">
+              Review Submission — {reviewTarget.student_name}
+            </h2>
+            <div>
+              <label className="block text-[12px] font-medium text-[var(--color-text-secondary)] mb-1">
+                What is Pending / Needs Correction (highlighted to student)
+              </label>
+              <input
+                type="text"
+                value={pendingHighlights}
+                onChange={(e) => setPendingHighlights(e.target.value)}
+                placeholder="e.g. Please re-check Q2 calculation and upload clear photo"
+                className="w-full px-3 py-2 rounded-[8px] border border-[var(--color-surface-border)] text-[14px]"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium text-[var(--color-text-secondary)] mb-1">
+                Teacher Feedback
+              </label>
+              <textarea
+                rows={3}
+                value={feedbackText}
+                onChange={(e) => setFeedbackText(e.target.value)}
+                placeholder="Add encouraging feedback or hints..."
+                className="w-full px-3 py-2 rounded-[8px] border border-[var(--color-surface-border)] text-[14px]"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium text-[var(--color-text-secondary)] mb-1">
+                Resubmission Deadline (optional)
+              </label>
+              <input
+                type="datetime-local"
+                value={resubmitDate}
+                onChange={(e) => setResubmitDate(e.target.value)}
+                className="w-full px-3 py-2 rounded-[8px] border border-[var(--color-surface-border)] text-[14px]"
+              />
+            </div>
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setReviewTarget(null)}
+                className="px-4 py-2 rounded-[8px] border border-[var(--color-surface-border)] text-[14px]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={reviewSubmitting}
+                onClick={() => void handleReviewSubmit("request_correction")}
+                className="px-4 py-2 rounded-[8px] bg-[var(--color-accent-orange)] hover:bg-[var(--color-accent-orange-dark)] text-[var(--color-bg-white)] text-[14px] font-medium"
+              >
+                Send Back for Correction
+              </button>
+              <button
+                type="button"
+                disabled={reviewSubmitting}
+                onClick={() => void handleReviewSubmit("mark_completed")}
+                className="px-4 py-2 rounded-[8px] bg-[var(--color-accent-purple)] hover:bg-[var(--color-accent-indigo)] text-[var(--color-bg-white)] text-[14px] font-medium"
+              >
+                Mark Completed
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

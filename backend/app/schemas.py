@@ -27,8 +27,9 @@ class RegisterRequest(BaseModel):
     name: str = Field(..., min_length=2, max_length=150)
     email: str = Field(..., min_length=3, max_length=255)
     password: str = Field(..., min_length=6, max_length=128)
-    role: Literal["admin", "student"] = "student"
+    role: Literal["admin", "teacher", "student", "ceo"] = "student"
     user_code: Optional[str] = Field(None, max_length=50)
+    class_level: Optional[str] = Field(None, max_length=50)
 
 
 class UserOut(BaseModel):
@@ -37,6 +38,7 @@ class UserOut(BaseModel):
     name: str
     email: str
     role: str
+    class_level: Optional[str] = None
     created_at: datetime
 
     model_config = {"from_attributes": True}
@@ -258,3 +260,191 @@ class SubmissionAdminDetail(BaseModel):
     status: str
     submitted_at: Optional[datetime] = None
     questions: List[SubmissionQuestionReview] = Field(default_factory=list)
+
+
+# --- Smart School 360: Syllabus, Aurax Media Library, Homework & CEO Analytics ---
+
+
+class SyllabusQuestionOut(BaseModel):
+    id: int
+    chapter_id: int
+    question_number: int
+    question_type: str
+    question_text: str
+    options: Optional[Any] = None
+    marks: Optional[float] = None
+    page_reference: Optional[str] = None
+
+    model_config = {"from_attributes": True}
+
+
+class SyllabusChapterOut(BaseModel):
+    id: int
+    book_id: int
+    chapter_number: int
+    chapter_title: str
+    content_summary: Optional[str] = None
+    questions: List[SyllabusQuestionOut] = Field(default_factory=list)
+
+    model_config = {"from_attributes": True}
+
+
+class SyllabusBookOut(BaseModel):
+    id: int
+    title: str
+    class_level: str
+    subject: str
+    source_type: str
+    original_filename: Optional[str] = None
+    created_at: datetime
+    chapters: List[SyllabusChapterOut] = Field(default_factory=list)
+
+    model_config = {"from_attributes": True}
+
+
+class SyllabusSearchHit(BaseModel):
+    book_id: int
+    book_title: str
+    class_level: str
+    subject: str
+    source_type: str
+    chapter_id: int
+    chapter_number: int
+    chapter_title: str
+    content_summary: Optional[str] = None
+    questions: List[SyllabusQuestionOut] = Field(default_factory=list)
+
+
+class MediaFolderCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=150)
+
+
+class MediaAssetOut(BaseModel):
+    id: int
+    folder_id: Optional[int] = None
+    title: str
+    file_path: str
+    original_filename: str
+    mime_type: Optional[str] = None
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class MediaFolderOut(BaseModel):
+    id: int
+    name: str
+    created_at: datetime
+    assets: List[MediaAssetOut] = Field(default_factory=list)
+
+    model_config = {"from_attributes": True}
+
+
+class HomeworkCreateRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=255)
+    class_level: str = Field(..., min_length=1, max_length=50)
+    subject: str = Field(..., min_length=1, max_length=120)
+    chapter_id: Optional[int] = None
+    instructions: Optional[str] = None
+    selected_questions: Optional[List[Any]] = None
+    attachments: Optional[List[Any]] = None
+    deadline: Optional[datetime] = None
+    status: Literal["draft", "assigned"] = "assigned"
+
+
+class HomeworkOut(BaseModel):
+    id: int
+    title: str
+    class_level: str
+    subject: str
+    chapter_id: Optional[int] = None
+    chapter_title: Optional[str] = None
+    chapter_number: Optional[int] = None
+    chapter_summary: Optional[str] = None
+    teacher_id: int
+    teacher_name: Optional[str] = None
+    instructions: Optional[str] = None
+    selected_questions: Optional[List[Any]] = None
+    attachments: Optional[List[Any]] = None
+    deadline: Optional[datetime] = None
+    status: str
+    created_at: datetime
+
+
+class HomeworkSubmissionOut(BaseModel):
+    id: int
+    homework_id: int
+    homework_title: Optional[str] = None
+    class_level: Optional[str] = None
+    subject: Optional[str] = None
+    student_id: int
+    student_name: str
+    student_code: str
+    answer_text: Optional[str] = None
+    uploaded_files: Optional[List[Any]] = None
+    status: str
+    teacher_feedback: Optional[str] = None
+    pending_highlights: Optional[str] = None
+    resubmission_deadline: Optional[datetime] = None
+    submission_history: Optional[List[Any]] = None
+    submitted_at: Optional[datetime] = None
+    completed_at: Optional[datetime] = None
+    updated_at: datetime
+
+
+class TeacherReviewRequest(BaseModel):
+    action: Literal["request_correction", "mark_completed"]
+    teacher_feedback: Optional[str] = None
+    pending_highlights: Optional[str] = None
+    resubmission_deadline: Optional[datetime] = None
+
+
+class StudentHomeworkSubmitRequest(BaseModel):
+    answer_text: Optional[str] = None
+    uploaded_files: Optional[List[Any]] = None
+
+
+class NotificationOut(BaseModel):
+    id: int
+    user_id: int
+    title: str
+    message: str
+    link_type: str
+    reference_id: Optional[int] = None
+    is_read: int
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class ClassAnalyticsItem(BaseModel):
+    class_level: str
+    homeworks_assigned: int
+    total_submissions: int
+    pending: int
+    submitted: int
+    correction_required: int
+    completed: int
+    completion_rate: float
+
+
+class TeacherAnalyticsItem(BaseModel):
+    teacher_id: int
+    teacher_name: str
+    teacher_code: str
+    homeworks_assigned: int
+    submissions_reviewed: int
+    completed_count: int
+
+
+class CeoAnalyticsOut(BaseModel):
+    total_books: int
+    total_chapters: int
+    total_homeworks_assigned: int
+    total_students: int
+    total_teachers: int
+    status_counts: dict[str, int]
+    completion_rate: float
+    by_class: List[ClassAnalyticsItem]
+    by_teacher: List[TeacherAnalyticsItem]
+    recent_activity: List[dict[str, Any]]

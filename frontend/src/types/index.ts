@@ -1,4 +1,4 @@
-export type UserRole = "admin" | "student";
+export type UserRole = "admin" | "teacher" | "student" | "ceo";
 
 export interface User {
   id: number;
@@ -6,6 +6,7 @@ export interface User {
   name: string;
   email: string;
   role: UserRole;
+  class_level?: string | null;
   created_at: string;
 }
 
@@ -139,4 +140,180 @@ export interface SubmissionAdminDetail {
   status: string;
   submitted_at: string | null;
   questions: SubmissionQuestionReview[];
+}
+
+// --- Smart School 360: Syllabus, Aurax Library, Homework & CEO Analytics ---
+
+export interface SyllabusQuestion {
+  id: number;
+  chapter_id: number;
+  question_number: number;
+  question_type: string;
+  question_text: string;
+  options: string[] | null;
+  marks: number | null;
+  page_reference: string | null;
+}
+
+export interface SyllabusChapter {
+  id: number;
+  book_id: number;
+  chapter_number: number;
+  chapter_title: string;
+  content_summary: string | null;
+  questions: SyllabusQuestion[];
+}
+
+export interface SyllabusBook {
+  id: number;
+  title: string;
+  class_level: string;
+  subject: string;
+  source_type: string;
+  original_filename: string | null;
+  created_at: string;
+  chapters: SyllabusChapter[];
+}
+
+export interface SyllabusSearchHit {
+  book_id: number;
+  book_title: string;
+  class_level: string;
+  subject: string;
+  source_type: string;
+  chapter_id: number;
+  chapter_number: number;
+  chapter_title: string;
+  content_summary: string | null;
+  questions: SyllabusQuestion[];
+}
+
+export interface MediaAsset {
+  id: number;
+  folder_id: number | null;
+  title: string;
+  file_path: string;
+  original_filename: string;
+  mime_type: string | null;
+  created_at: string;
+}
+
+export interface MediaFolder {
+  id: number;
+  name: string;
+  created_at: string;
+  assets: MediaAsset[];
+}
+
+export interface Homework {
+  id: number;
+  title: string;
+  class_level: string;
+  subject: string;
+  chapter_id: number | null;
+  chapter_title: string | null;
+  chapter_number: number | null;
+  chapter_summary: string | null;
+  teacher_id: number;
+  teacher_name: string | null;
+  instructions: string | null;
+  selected_questions: Array<{
+    question_number?: number;
+    question_type?: string;
+    question_text: string;
+    options?: string[] | null;
+    marks?: number | null;
+    page_reference?: string | null;
+  }>;
+  attachments: Array<{
+    title: string;
+    file_path: string;
+    mime_type?: string | null;
+  }>;
+  deadline: string | null;
+  status: "draft" | "assigned";
+  created_at: string;
+}
+
+export interface HomeworkSubmission {
+  id: number;
+  homework_id: number;
+  homework_title: string | null;
+  class_level: string | null;
+  subject: string | null;
+  student_id: number;
+  student_name: string;
+  student_code: string;
+  answer_text: string | null;
+  uploaded_files: Array<{
+    title: string;
+    file_path: string;
+    mime_type?: string | null;
+  }>;
+  status: "pending" | "submitted" | "correction_required" | "completed";
+  teacher_feedback: string | null;
+  pending_highlights: string | null;
+  resubmission_deadline: string | null;
+  submission_history: Array<{
+    submitted_at: string;
+    answer_text?: string | null;
+    uploaded_files?: Array<{ title: string; file_path: string }>;
+    teacher_feedback?: string | null;
+    pending_highlights?: string | null;
+  }>;
+  submitted_at: string | null;
+  completed_at: string | null;
+  updated_at: string;
+}
+
+export interface AppNotification {
+  id: number;
+  user_id: number;
+  title: string;
+  message: string;
+  link_type: string;
+  reference_id: number | null;
+  is_read: number;
+  created_at: string;
+}
+
+export interface ClassAnalyticsItem {
+  class_level: string;
+  homeworks_assigned: number;
+  total_submissions: number;
+  pending: number;
+  submitted: number;
+  correction_required: number;
+  completed: number;
+  completion_rate: number;
+}
+
+export interface TeacherAnalyticsItem {
+  teacher_id: number;
+  teacher_name: string;
+  teacher_code: string;
+  homeworks_assigned: number;
+  submissions_reviewed: number;
+  completed_count: number;
+}
+
+export interface CeoAnalytics {
+  total_books: number;
+  total_chapters: number;
+  total_homeworks_assigned: number;
+  total_students: number;
+  total_teachers: number;
+  status_counts: Record<string, number>;
+  completion_rate: number;
+  by_class: ClassAnalyticsItem[];
+  by_teacher: TeacherAnalyticsItem[];
+  recent_activity: Array<{
+    type: string;
+    status: string;
+    student_name: string;
+    student_code: string;
+    class_level: string;
+    homework_title: string;
+    updated_at: string;
+  }>;
 }

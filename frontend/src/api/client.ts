@@ -1,15 +1,23 @@
 import type {
+  AppNotification,
+  CeoAnalytics,
+  ConfidenceLevel,
   ExaminationAdmin,
   ExaminationAdminDetail,
   ExaminationStudent,
+  Homework,
+  HomeworkSubmission,
+  MediaAsset,
+  MediaFolder,
   QuestionAdmin,
   QuestionType,
-  ConfidenceLevel,
   StudentExamStart,
   Submission,
   SubmissionAdminDetail,
   SubmissionAdminSummary,
   SubmissionAnswer,
+  SyllabusBook,
+  SyllabusSearchHit,
   TokenResponse,
   User,
 } from "../types";
@@ -78,12 +86,25 @@ export const authApi = {
       body: JSON.stringify({ identifier, password }),
     }),
 
+  teacherLogin: (identifier: string, password: string) =>
+    request<TokenResponse>("/api/auth/teacher/login", {
+      method: "POST",
+      body: JSON.stringify({ identifier, password }),
+    }),
+
+  ceoLogin: (identifier: string, password: string) =>
+    request<TokenResponse>("/api/auth/ceo/login", {
+      method: "POST",
+      body: JSON.stringify({ identifier, password }),
+    }),
+
   register: (payload: {
     name: string;
     email: string;
     password: string;
-    role: "admin" | "student";
+    role: "admin" | "teacher" | "student" | "ceo";
     user_code?: string;
+    class_level?: string;
   }) =>
     request<TokenResponse>("/api/auth/register", {
       method: "POST",
@@ -213,4 +234,137 @@ export const studentApi = {
 
   getMySubmission: (examId: number) =>
     request<Submission>(`/api/student/examinations/${examId}/submission`),
+};
+
+export function getMediaFileUrl(storedPath: string): string {
+  return `${API_BASE}/api/media/files/${encodeURIComponent(storedPath)}`;
+}
+
+export const syllabusApi = {
+  uploadBook: (payload: {
+    file: File;
+    title: string;
+    class_level: string;
+    subject: string;
+    source_type?: string;
+    chapter_number?: number;
+    chapter_title?: string;
+  }) => {
+    const form = new FormData();
+    form.append("file", payload.file);
+    form.append("title", payload.title);
+    form.append("class_level", payload.class_level);
+    form.append("subject", payload.subject);
+    form.append("source_type", payload.source_type || "ncert");
+    form.append("chapter_number", String(payload.chapter_number ?? 1));
+    if (payload.chapter_title) form.append("chapter_title", payload.chapter_title);
+    return request<SyllabusBook>("/api/syllabus/upload", { method: "POST", body: form });
+  },
+
+  listBooks: (classLevel?: string) => {
+    const query = classLevel ? `?class_level=${encodeURIComponent(classLevel)}` : "";
+    return request<SyllabusBook[]>(`/api/syllabus/books${query}`);
+  },
+
+  search: (params: {
+    class_level?: string;
+    subject?: string;
+    chapter_number?: number | "";
+    q?: string;
+  }) => {
+    const sp = new URLSearchParams();
+    if (params.class_level) sp.set("class_level", params.class_level);
+    if (params.subject) sp.set("subject", params.subject);
+    if (params.chapter_number !== "" && params.chapter_number !== undefined) {
+      sp.set("chapter_number", String(params.chapter_number));
+    }
+    if (params.q) sp.set("q", params.q);
+    const qs = sp.toString();
+    return request<SyllabusSearchHit[]>(`/api/syllabus/search${qs ? `?${qs}` : ""}`);
+  },
+
+  deleteBook: (bookId: number) =>
+    request<void>(`/api/syllabus/books/${bookId}`, { method: "DELETE" }),
+};
+
+export const mediaApi = {
+  listFolders: () => request<MediaFolder[]>("/api/media/folders"),
+
+  createFolder: (name: string) =>
+    request<MediaFolder>("/api/media/folders", {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    }),
+
+  uploadAsset: (file: File, title?: string, folderId?: number | null) => {
+    const form = new FormData();
+    form.append("file", file);
+    if (title) form.append("title", title);
+    if (folderId) form.append("folder_id", String(folderId));
+    return request<MediaAsset>("/api/media/upload", { method: "POST", body: form });
+  },
+};
+
+export const homeworkApi = {
+  createHomework: (payload: {
+    title: string;
+    class_level: string;
+    subject: string;
+    chapter_id?: number | null;
+    instructions?: string;
+    selected_questions?: unknown[];
+    attachments?: unknown[];
+    deadline?: string | null;
+    status?: "draft" | "assigned";
+  }) =>
+    request<Homework>("/api/homework/teacher", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  listTeacherHomeworks: () => request<Homework[]>("/api/homework/teacher"),
+
+  publishDraft: (hwId: number) =>
+    request<Homework>(`/api/homework/teacher/${hwId}/publish`, { method: "POST" }),
+
+  listSubmissions: (hwId: number) =>
+    request<HomeworkSubmission[]>(`/api/homework/teacher/${hwId}/submissions`),
+
+  reviewSubmission: (
+    subId: number,
+    payload: {
+      action: "request_correction" | "mark_completed";
+      teacher_feedback?: string;
+      pending_highlights?: string;
+      resubmission_deadline?: string | null;
+    }
+  ) =>
+    request<HomeworkSubmission>(`/api/homework/teacher/submissions/${subId}/review`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  listStudentHomeworks: () => request<Homework[]>("/api/homework/student"),
+
+  listMySubmissions: () => request<HomeworkSubmission[]>("/api/homework/student/submissions"),
+
+  submitHomework: (
+    hwId: number,
+    payload: { answer_text?: string; uploaded_files?: unknown[] }
+  ) =>
+    request<HomeworkSubmission>(`/api/homework/student/${hwId}/submit`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  listNotifications: () => request<AppNotification[]>("/api/homework/notifications"),
+
+  markNotificationRead: (notifId: number) =>
+    request<AppNotification>(`/api/homework/notifications/${notifId}/read`, {
+      method: "POST",
+    }),
+};
+
+export const ceoApi = {
+  getAnalytics: () => request<CeoAnalytics>("/api/ceo/analytics"),
 };

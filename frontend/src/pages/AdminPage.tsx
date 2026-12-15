@@ -19,7 +19,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { adminApi, authApi } from "../api/client";
+import { adminApi, authApi, syllabusApi } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import type {
   ConfidenceLevel,
@@ -30,6 +30,7 @@ import type {
   QuestionType,
   SubmissionAdminDetail,
   SubmissionAdminSummary,
+  SyllabusBook,
 } from "../types";
 
 const QUESTION_TYPE_LABELS: Record<QuestionType, string> = {
@@ -369,8 +370,17 @@ export default function AdminPage() {
   const [authSubmitting, setAuthSubmitting] = useState(false);
 
   // Dashboard state
-  const [activeTab, setActiveTab] = useState<"exams" | "submissions">("exams");
+  const [activeTab, setActiveTab] = useState<"exams" | "submissions" | "syllabus">("exams");
   const [exams, setExams] = useState<ExaminationAdmin[]>([]);
+  const [syllabusBooks, setSyllabusBooks] = useState<SyllabusBook[]>([]);
+  const [sylTitle, setSylTitle] = useState("");
+  const [sylClass, setSylClass] = useState("Class 1");
+  const [sylSubject, setSylSubject] = useState("Mathematics");
+  const [sylSourceType, setSylSourceType] = useState("ncert");
+  const [sylChapterNum, setSylChapterNum] = useState(1);
+  const [sylChapterTitle, setSylChapterTitle] = useState("");
+  const [sylFile, setSylFile] = useState<File | null>(null);
+  const [sylUploading, setSylUploading] = useState(false);
   const [selectedExam, setSelectedExam] = useState<ExaminationAdminDetail | null>(null);
   const [examTitleEdit, setExamTitleEdit] = useState("");
   const [examInstructionsEdit, setExamInstructionsEdit] = useState("");
@@ -423,10 +433,20 @@ export default function AdminPage() {
     }
   };
 
+  const loadSyllabusBooks = async () => {
+    try {
+      const list = await syllabusApi.listBooks();
+      setSyllabusBooks(list);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to load syllabus books");
+    }
+  };
+
   useEffect(() => {
     if (user && user.role === "admin") {
       void loadExams();
       void loadSubmissions("");
+      void loadSyllabusBooks();
     }
   }, [user]);
 
@@ -778,6 +798,22 @@ export default function AdminPage() {
                 }`}
               >
                 Submissions
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab("syllabus");
+                  setSelectedExam(null);
+                  setSelectedSubmission(null);
+                  void loadSyllabusBooks();
+                }}
+                className={`px-3 py-1.5 rounded-[8px] text-[14px] font-medium ${
+                  activeTab === "syllabus"
+                    ? "bg-[var(--color-accent-purple)] text-[var(--color-bg-white)]"
+                    : "text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)]"
+                }`}
+              >
+                Syllabus &amp; NCERT
               </button>
             </nav>
           </div>
@@ -1320,6 +1356,147 @@ export default function AdminPage() {
                 );
               })}
             </div>
+          </div>
+        )}
+
+        {/* TAB 3: DIGITIZED SYLLABUS & NCERT BOOKS */}
+        {activeTab === "syllabus" && (
+          <div className="space-y-6">
+            <section className="bg-[var(--color-bg-white)] rounded-[16px] border border-[var(--color-surface-border)] shadow-[var(--shadow-sm)] p-6 space-y-4">
+              <h2 className="text-[18px] font-semibold text-[var(--color-text-primary)]">
+                Upload &amp; Digitise NCERT / Dynamic Syllabus
+              </h2>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!sylFile || !sylTitle.trim()) return;
+                  setSylUploading(true);
+                  setActionError(null);
+                  setActionSuccess(null);
+                  try {
+                    const created = await syllabusApi.uploadBook({
+                      file: sylFile,
+                      title: sylTitle,
+                      class_level: sylClass,
+                      subject: sylSubject,
+                      source_type: sylSourceType,
+                      chapter_number: sylChapterNum,
+                      chapter_title: sylChapterTitle || undefined,
+                    });
+                    setSylTitle("");
+                    setSylChapterTitle("");
+                    setSylFile(null);
+                    await loadSyllabusBooks();
+                    setActionSuccess(
+                      `Digitised "${created.title}" (${created.chapters.length} chapter(s)). Teachers can now search and assign it.`
+                    );
+                  } catch (err) {
+                    setActionError(err instanceof Error ? err.message : "Syllabus upload failed");
+                  } finally {
+                    setSylUploading(false);
+                  }
+                }}
+                className="grid grid-cols-1 md:grid-cols-3 gap-4"
+              >
+                <input
+                  type="text"
+                  required
+                  value={sylTitle}
+                  onChange={(e) => setSylTitle(e.target.value)}
+                  placeholder="Textbook Title (e.g. NCERT Class 1 Math)"
+                  className="px-3.5 py-2 rounded-[8px] border border-[var(--color-surface-border)] text-[14px]"
+                />
+                <select
+                  value={sylClass}
+                  onChange={(e) => setSylClass(e.target.value)}
+                  className="px-3.5 py-2 rounded-[8px] border border-[var(--color-surface-border)] bg-[var(--color-bg-white)] text-[14px]"
+                >
+                  <option value="Class 1">Class 1</option>
+                  <option value="JEE">JEE</option>
+                </select>
+                <input
+                  type="text"
+                  required
+                  value={sylSubject}
+                  onChange={(e) => setSylSubject(e.target.value)}
+                  placeholder="Subject (e.g. Mathematics)"
+                  className="px-3.5 py-2 rounded-[8px] border border-[var(--color-surface-border)] text-[14px]"
+                />
+                <select
+                  value={sylSourceType}
+                  onChange={(e) => setSylSourceType(e.target.value)}
+                  className="px-3.5 py-2 rounded-[8px] border border-[var(--color-surface-border)] bg-[var(--color-bg-white)] text-[14px]"
+                >
+                  <option value="ncert">NCERT Textbook</option>
+                  <option value="dynamic">School Dynamic Syllabus</option>
+                </select>
+                <input
+                  type="number"
+                  min={1}
+                  value={sylChapterNum}
+                  onChange={(e) => setSylChapterNum(Number(e.target.value) || 1)}
+                  placeholder="Chapter #"
+                  className="px-3.5 py-2 rounded-[8px] border border-[var(--color-surface-border)] text-[14px]"
+                />
+                <input
+                  type="text"
+                  value={sylChapterTitle}
+                  onChange={(e) => setSylChapterTitle(e.target.value)}
+                  placeholder="Chapter Title (optional)"
+                  className="px-3.5 py-2 rounded-[8px] border border-[var(--color-surface-border)] text-[14px]"
+                />
+                <div className="md:col-span-2">
+                  <input
+                    type="file"
+                    required
+                    accept=".pdf,.png,.jpg,.jpeg"
+                    onChange={(e) => setSylFile(e.target.files?.[0] || null)}
+                    className="w-full text-[14px]"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={sylUploading || !sylFile}
+                  className="py-2.5 px-4 rounded-[8px] bg-[var(--color-accent-orange)] hover:bg-[var(--color-accent-orange-dark)] disabled:opacity-50 text-[var(--color-bg-white)] text-[14px] font-medium"
+                >
+                  {sylUploading ? "Digitising..." : "Upload & Digitise"}
+                </button>
+              </form>
+            </section>
+
+            <section className="bg-[var(--color-bg-white)] rounded-[16px] border border-[var(--color-surface-border)] shadow-[var(--shadow-sm)] p-6 space-y-4">
+              <h2 className="text-[16px] font-semibold text-[var(--color-text-primary)]">
+                Digitised Textbooks ({syllabusBooks.length})
+              </h2>
+              <div className="space-y-3">
+                {syllabusBooks.map((book) => (
+                  <div
+                    key={book.id}
+                    className="p-4 rounded-[8px] border border-[var(--color-surface-border)] flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <div>
+                      <div className="font-semibold text-[14px] text-[var(--color-text-primary)]">
+                        {book.title}
+                      </div>
+                      <div className="text-[12px] text-[var(--color-text-muted)]">
+                        {book.class_level} · {book.subject} · {book.source_type.toUpperCase()} ·{" "}
+                        {book.chapters.length} chapter(s)
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await syllabusApi.deleteBook(book.id);
+                        await loadSyllabusBooks();
+                      }}
+                      className="px-3 py-1.5 rounded-[8px] border border-[var(--color-accent-orange-dark)] text-[var(--color-accent-orange-dark)] text-[12px]"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </section>
           </div>
         )}
       </main>

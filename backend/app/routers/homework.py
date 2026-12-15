@@ -1,0 +1,365 @@
+from datetime import datetime, timezone
+from typing import List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.orm import Session, joinedload
+
+from app.auth import get_current_user, require_student, require_teacher
+from app.database import get_db
+from app.models import (
+    Homework,
+    HomeworkSubmission,
+    Notification,
+    SyllabusChapter,
+    User,
+)
+from app.schemas import (
+    HomeworkCreateRequest,
+    HomeworkOut,
+    HomeworkSubmissionOut,
+    NotificationOut,
+    StudentHomeworkSubmitRequest,
+    TeacherReviewRequest,
+)
+
+router = APIRouter(prefix="/api/homework", tags=["Homework"])
+
+
+def _to_homework_out(hw: Homework) -> HomeworkOut:
+    return HomeworkOut(
+        id=hw.id,
+        title=hw.title,
+        class_level=hw.class_level,
+        subject=hw.subject,
+        chapter_id=hw.chapter_id,
+        chapter_title=hw.chapter.chapter_title if hw.chapter else None,
+        chapter_number=hw.chapter.chapter_number if hw.chapter else None,
+        chapter_summary=hw.chapter.content_summary if hw.chapter else None,
+        teacher_id=hw.teacher_id,
+        teacher_name=hw.teacher.name if hw.teacher else None,
+        instructions=hw.instructions,
+        selected_questions=hw.selected_questions or [],
+        attachments=hw.attachments or [],
+        deadline=hw.deadline,
+        status=hw.status,
+        created_at=hw.created_at,
+    )
+
+
+def _to_submission_out(sub: HomeworkSubmission) -> HomeworkSubmissionOut:
+    return HomeworkSubmissionOut(
+        id=sub.id,
+        homework_id=sub.homework_id,
+        homework_title=sub.homework.title if sub.homework else None,
+        class_level=sub.homework.class_level if sub.homework else None,
+        subject=sub.homework.subject if sub.homework else None,
+        student_id=sub.student_id,
+        student_name=sub.student.name if sub.student else "",
+        student_code=sub.student.user_code if sub.student else "",
+        answer_text=sub.answer_text,
+        uploaded_files=sub.uploaded_files or [],
+        status=sub.status,
+        teacher_feedback=sub.teacher_feedback,
+        pending_highlights=sub.pending_highlights,
+        resubmission_deadline=sub.resubmission_deadline,
+        submission_history=sub.submission_history or [],
+        submitted_at=sub.submitted_at,
+        completed_at=sub.completed_at,
+        updated_at=sub.updated_at,
+    )
+
+
+def _assign_to_class_students(db: Session, hw: Homework, teacher: User) -> None:
+    students = (
+        db.query(User)
+        .filter(User.role == "student", User.class_level == hw.class_level)
+        .all()
+    )
+    for stu in students:
+        existing = (
+            db.query(HomeworkSubmission)
+            .filter(HomeworkSubmission.homework_id == hw.id, HomeworkSubmission.student_id == stu.id)
+            .first()
+        )
+        if not existing:
+            db.add(HomeworkSubmission(homework_id=hw.id, student_id=stu.id, status="pending"))
+            db.add(
+                Notification(
+                    user_id=stu.id,
+                    title=f"New {hw.subject} Homework",
+                    message=f"{teacher.name} assigned '{hw.title}'.",
+                    link_type="homework_assigned",
+                    reference_id=hw.id,
+                )
+            )
+
+
+# --- Teacher Endpoints ---
+
+
+@router.post("/teacher", response_model=HomeworkOut, status_code=status.HTTP_201_CREATED)
+def create_homework(
+    payload: HomeworkCreateRequest,
+    db: Session = Depends(get_db),
+    teacher: User = Depends(require_teacher),
+):
+    if payload.chapter_id is not None:
+        ch = db.query(SyllabusChapter).filter(SyllabusChapter.id == payload.chapter_id).first()
+        if not ch:
+            raise HTTPException(status_code=404, detail="Referenced chapter not found")
+
+    hw = Homework(
+        title=payload.title.strip(),
+        class_level=payload.class_level.strip(),
+        subject=payload.subject.strip(),
+        chapter_id=payload.chapter_id,
+        teacher_id=teacher.id,
+        instructions=payload.instructions,
+        selected_questions=payload.selected_questions or [],
+        attachments=payload.attachments or [],
+        deadline=payload.deadline,
+        status=payload.status,
+    )
+    db.add(hw)
+    db.flush()
+
+    if hw.status == "assigned":
+        _assign_to_class_students(db, hw, teacher)
+
+    db.commit()
+    refreshed = (
+        db.query(Homework)
+        .options(joinedload(Homework.teacher), joinedload(Homework.chapter))
+        .filter(Homework.id == hw.id)
+        .first()
+    )
+    return _to_homework_out(refreshed)
+
+
+@router.get("/teacher", response_model=List[HomeworkOut])
+def list_teacher_homeworks(
+    db: Session = Depends(get_db),
+    teacher: User = Depends(require_teacher),
+):
+    query = db.query(Homework).options(joinedload(Homework.teacher), joinedload(Homework.chapter))
+    if teacher.role != "admin":
+        query = query.filter(Homework.teacher_id == teacher.id)
+    items = query.order_by(Homework.created_at.desc()).all()
+    return [_to_homework_out(hw) for hw in items]
+
+
+@router.post("/teacher/{hw_id}/publish", response_model=HomeworkOut)
+def publish_draft_homework(
+    hw_id: int,
+    db: Session = Depends(get_db),
+    teacher: User = Depends(require_teacher),
+):
+    hw = (
+        db.query(Homework)
+        .options(joinedload(Homework.teacher), joinedload(Homework.chapter))
+        .filter(Homework.id == hw_id)
+        .first()
+    )
+    if not hw:
+        raise HTTPException(status_code=404, detail="Homework not found")
+    hw.status = "assigned"
+    _assign_to_class_students(db, hw, teacher)
+    db.commit()
+    db.refresh(hw)
+    return _to_homework_out(hw)
+
+
+@router.get("/teacher/{hw_id}/submissions", response_model=List[HomeworkSubmissionOut])
+def list_homework_submissions(
+    hw_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_teacher),
+):
+    hw = db.query(Homework).filter(Homework.id == hw_id).first()
+    if not hw:
+        raise HTTPException(status_code=404, detail="Homework not found")
+    subs = (
+        db.query(HomeworkSubmission)
+        .options(joinedload(HomeworkSubmission.student), joinedload(HomeworkSubmission.homework))
+        .filter(HomeworkSubmission.homework_id == hw_id)
+        .order_by(HomeworkSubmission.updated_at.desc())
+        .all()
+    )
+    return [_to_submission_out(s) for s in subs]
+
+
+@router.post("/teacher/submissions/{sub_id}/review", response_model=HomeworkSubmissionOut)
+def review_student_submission(
+    sub_id: int,
+    payload: TeacherReviewRequest,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_teacher),
+):
+    sub = (
+        db.query(HomeworkSubmission)
+        .options(joinedload(HomeworkSubmission.student), joinedload(HomeworkSubmission.homework))
+        .filter(HomeworkSubmission.id == sub_id)
+        .first()
+    )
+    if not sub:
+        raise HTTPException(status_code=404, detail="Submission not found")
+
+    if payload.action == "request_correction":
+        sub.status = "correction_required"
+        sub.teacher_feedback = payload.teacher_feedback
+        sub.pending_highlights = payload.pending_highlights
+        sub.resubmission_deadline = payload.resubmission_deadline
+        db.add(
+            Notification(
+                user_id=sub.student_id,
+                title=f"Correction Needed: {sub.homework.title}",
+                message=payload.pending_highlights
+                or payload.teacher_feedback
+                or "Your teacher requested corrections. Please review and resubmit.",
+                link_type="correction_required",
+                reference_id=sub.homework_id,
+            )
+        )
+    else:
+        sub.status = "completed"
+        sub.teacher_feedback = payload.teacher_feedback or "Great job! Completed."
+        sub.pending_highlights = None
+        sub.completed_at = datetime.now(timezone.utc)
+        db.add(
+            Notification(
+                user_id=sub.student_id,
+                title=f"Completed: {sub.homework.title}",
+                message="Your teacher marked this homework as completed!",
+                link_type="homework_completed",
+                reference_id=sub.homework_id,
+            )
+        )
+
+    db.commit()
+    db.refresh(sub)
+    return _to_submission_out(sub)
+
+
+# --- Student Endpoints ---
+
+
+@router.get("/student", response_model=List[HomeworkOut])
+def list_student_homeworks(
+    db: Session = Depends(get_db),
+    student: User = Depends(require_student),
+):
+    query = (
+        db.query(Homework)
+        .options(joinedload(Homework.teacher), joinedload(Homework.chapter))
+        .filter(Homework.status == "assigned")
+    )
+    if student.class_level:
+        query = query.filter(Homework.class_level == student.class_level)
+    items = query.order_by(Homework.created_at.desc()).all()
+    return [_to_homework_out(hw) for hw in items]
+
+
+@router.get("/student/submissions", response_model=List[HomeworkSubmissionOut])
+def list_my_homework_submissions(
+    db: Session = Depends(get_db),
+    student: User = Depends(require_student),
+):
+    subs = (
+        db.query(HomeworkSubmission)
+        .options(joinedload(HomeworkSubmission.student), joinedload(HomeworkSubmission.homework))
+        .filter(HomeworkSubmission.student_id == student.id)
+        .order_by(HomeworkSubmission.updated_at.desc())
+        .all()
+    )
+    return [_to_submission_out(s) for s in subs]
+
+
+@router.post("/student/{hw_id}/submit", response_model=HomeworkSubmissionOut)
+def submit_or_resubmit_homework(
+    hw_id: int,
+    payload: StudentHomeworkSubmitRequest,
+    db: Session = Depends(get_db),
+    student: User = Depends(require_student),
+):
+    hw = db.query(Homework).filter(Homework.id == hw_id, Homework.status == "assigned").first()
+    if not hw:
+        raise HTTPException(status_code=404, detail="Assigned homework not found")
+
+    sub = (
+        db.query(HomeworkSubmission)
+        .options(joinedload(HomeworkSubmission.student), joinedload(HomeworkSubmission.homework))
+        .filter(HomeworkSubmission.homework_id == hw_id, HomeworkSubmission.student_id == student.id)
+        .first()
+    )
+    if not sub:
+        sub = HomeworkSubmission(homework_id=hw_id, student_id=student.id, status="pending")
+        db.add(sub)
+        db.flush()
+
+    if sub.status == "completed":
+        raise HTTPException(status_code=409, detail="Homework is already marked completed")
+
+    # Preserve previous attempt in history if already submitted once
+    history = list(sub.submission_history or [])
+    if sub.submitted_at is not None:
+        history.append(
+            {
+                "submitted_at": sub.submitted_at.isoformat(),
+                "answer_text": sub.answer_text,
+                "uploaded_files": sub.uploaded_files or [],
+                "teacher_feedback": sub.teacher_feedback,
+                "pending_highlights": sub.pending_highlights,
+            }
+        )
+
+    sub.submission_history = history
+    sub.answer_text = payload.answer_text
+    sub.uploaded_files = payload.uploaded_files or []
+    sub.status = "submitted"
+    sub.submitted_at = datetime.now(timezone.utc)
+
+    db.commit()
+    refreshed = (
+        db.query(HomeworkSubmission)
+        .options(joinedload(HomeworkSubmission.student), joinedload(HomeworkSubmission.homework))
+        .filter(HomeworkSubmission.id == sub.id)
+        .first()
+    )
+    return _to_submission_out(refreshed)
+
+
+# --- Notifications ---
+
+
+@router.get("/notifications", response_model=List[NotificationOut])
+def list_notifications(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    notes = (
+        db.query(Notification)
+        .filter(Notification.user_id == current_user.id)
+        .order_by(Notification.created_at.desc())
+        .limit(30)
+        .all()
+    )
+    return [NotificationOut.model_validate(n) for n in notes]
+
+
+@router.post("/notifications/{notif_id}/read", response_model=NotificationOut)
+def mark_notification_read(
+    notif_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    note = (
+        db.query(Notification)
+        .filter(Notification.id == notif_id, Notification.user_id == current_user.id)
+        .first()
+    )
+    if not note:
+        raise HTTPException(status_code=404, detail="Notification not found")
+    note.is_read = 1
+    db.commit()
+    db.refresh(note)
+    return NotificationOut.model_validate(note)
