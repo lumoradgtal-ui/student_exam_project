@@ -348,6 +348,7 @@ class HomeworkCreateRequest(BaseModel):
     instructions: Optional[str] = None
     selected_questions: Optional[List[Any]] = None
     attachments: Optional[List[Any]] = None
+    target_student_ids: Optional[List[int]] = None
     deadline: Optional[datetime] = None
     status: Literal["draft", "assigned"] = "assigned"
 

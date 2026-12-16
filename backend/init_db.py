@@ -76,6 +76,65 @@ def seed_default_users(db: Session) -> None:
         },
     ]
 
+    # Add dedicated Class 1..Class 10 Teachers and 2 Students per class
+    student_first_names = [
+        ("Aarav", "Diya"),
+        ("Kabir", "Saanvi"),
+        ("Vivaan", "Anika"),
+        ("Aditya", "Myra"),
+        ("Vihaan", "Ira"),
+        ("Arjun", "Kavya"),
+        ("Reyansh", "Riya"),
+        ("Sai", "Nisha"),
+        ("Ishaan", "Tara"),
+        ("Rohan", "Neha"),
+    ]
+    teacher_names = [
+        "Mrs. Sunita Rao",
+        "Mr. Vikram Joshi",
+        "Mrs. Kavita Nair",
+        "Mr. Deepak Verma",
+        "Mrs. Anjali Mehta",
+        "Mr. Suresh Iyer",
+        "Mrs. Pooja Kulkarni",
+        "Mr. Rajesh Gupta",
+        "Mrs. Sneha Patil",
+        "Mr. Amitabh Tiwari",
+    ]
+    for cls_num in range(1, 11):
+        cls_label = f"Class {cls_num}"
+        defaults.append(
+            {
+                "user_code": f"TCH-C{cls_num}",
+                "name": f"{teacher_names[cls_num - 1]} ({cls_label})",
+                "email": f"teacher{cls_num}@school.edu",
+                "password": "teacher123",
+                "role": "teacher",
+                "class_level": cls_label,
+            }
+        )
+        fn1, fn2 = student_first_names[cls_num - 1]
+        defaults.append(
+            {
+                "user_code": f"STU-C{cls_num}-01",
+                "name": f"{fn1} ({cls_label})",
+                "email": f"c{cls_num}s1@school.edu",
+                "password": "student123",
+                "role": "student",
+                "class_level": cls_label,
+            }
+        )
+        defaults.append(
+            {
+                "user_code": f"STU-C{cls_num}-02",
+                "name": f"{fn2} ({cls_label})",
+                "email": f"c{cls_num}s2@school.edu",
+                "password": "student123",
+                "role": "student",
+                "class_level": cls_label,
+            }
+        )
+
     for entry in defaults:
         existing = db.query(User).filter(User.email == entry["email"]).first()
         if not existing:
@@ -94,13 +153,68 @@ def seed_default_users(db: Session) -> None:
 
 
 def seed_demo_syllabus_and_homework(db: Session) -> None:
-    """Seed NCERT Class 1 and JEE digitised syllabus + sample homeworks if empty."""
-    if db.query(SyllabusBook).count() > 0:
-        return
-
+    """Seed NCERT Class 1..10 and JEE digitised syllabus + sample homeworks."""
     admin = db.query(User).filter(User.role == "admin").first()
     teacher = db.query(User).filter(User.role == "teacher").first()
     if not admin or not teacher:
+        return
+
+    # Ensure Class 2..10 NCERT sample books exist even if Class 1 & JEE were seeded earlier
+    class_subjects = {
+        2: ("Mathematics", "Shapes and Patterns", "Identify basic 2D and 3D shapes around you."),
+        3: ("Mathematics", "Fun with Give and Take", "Addition and subtraction of 3-digit numbers."),
+        4: ("Science", "Going to School", "Different landforms, bridges, and modes of transport."),
+        5: ("Mathematics", "Parts and Wholes", "Understanding fractions using grids and shapes."),
+        6: ("Science", "Components of Food", "Nutrients, balanced diet, and deficiency diseases."),
+        7: ("Mathematics", "Integers", "Properties of addition, subtraction, and multiplication of integers."),
+        8: ("Mathematics", "Linear Equations in One Variable", "Solving equations with variables on both sides."),
+        9: ("Science", "Motion", "Distance, displacement, velocity, acceleration, and equations of motion."),
+        10: ("Mathematics", "Quadratic Equations", "Solving quadratic equations by factorization and formula."),
+    }
+    for cls_num, (subj, ch_title, ch_summary) in class_subjects.items():
+        cls_label = f"Class {cls_num}"
+        if not db.query(SyllabusBook).filter(SyllabusBook.class_level == cls_label).first():
+            bk = SyllabusBook(
+                title=f"NCERT {cls_label} {subj}",
+                class_level=cls_label,
+                subject=subj,
+                source_type="ncert",
+                original_filename=f"ncert_class{cls_num}_{subj.lower()}.pdf",
+                created_by=admin.id,
+            )
+            db.add(bk)
+            db.flush()
+            ch = SyllabusChapter(
+                book_id=bk.id,
+                chapter_number=1,
+                chapter_title=ch_title,
+                content_summary=ch_summary,
+            )
+            db.add(ch)
+            db.flush()
+            db.add_all(
+                [
+                    SyllabusQuestion(
+                        chapter_id=ch.id,
+                        question_number=1,
+                        question_type="short_answer",
+                        question_text=f"[{cls_label} {subj}] Explain the key concept of '{ch_title}' with an example.",
+                        marks=2,
+                        page_reference="Page 12",
+                    ),
+                    SyllabusQuestion(
+                        chapter_id=ch.id,
+                        question_number=2,
+                        question_type="short_answer",
+                        question_text=f"[{cls_label} {subj}] Solve Exercise 1.1 Question 1 & 2 in your notebook and upload a photo.",
+                        marks=3,
+                        page_reference="Page 15",
+                    ),
+                ]
+            )
+    db.commit()
+
+    if db.query(SyllabusBook).filter(SyllabusBook.class_level == "Class 1").count() > 0:
         return
 
     # 1. NCERT Class 1 Book

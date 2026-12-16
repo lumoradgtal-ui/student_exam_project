@@ -24,6 +24,7 @@ import type {
   MediaFolder,
   SyllabusQuestion,
   SyllabusSearchHit,
+  User,
 } from "../types";
 
 const HW_STATUS_BADGES: Record<string, string> = {
@@ -39,6 +40,7 @@ export default function TeacherPage() {
   // Auth state
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
+  const [demoTeacherClass, setDemoTeacherClass] = useState("1");
   const [authError, setAuthError] = useState<string | null>(null);
   const [authSubmitting, setAuthSubmitting] = useState(false);
 
@@ -61,6 +63,8 @@ export default function TeacherPage() {
   const [hwTitle, setHwTitle] = useState("");
   const [hwInstructions, setHwInstructions] = useState("");
   const [hwDeadline, setHwDeadline] = useState("");
+  const [classStudents, setClassStudents] = useState<User[]>([]);
+  const [selectedStudentIds, setSelectedStudentIds] = useState<number[]>([]);
   const [hwAttachments, setHwAttachments] = useState<
     Array<{ title: string; file_path: string; mime_type?: string | null }>
   >([]);
@@ -118,11 +122,30 @@ export default function TeacherPage() {
     }
   };
 
+  const loadClassStudents = async (cls?: string) => {
+    try {
+      const target = cls || user?.class_level || "Class 1";
+      const list = await homeworkApi.listClassStudents(target);
+      setClassStudents(list);
+      setSelectedStudentIds(list.map((s) => s.id));
+    } catch {
+      // ignore
+    }
+  };
+
   useEffect(() => {
     if (user && (user.role === "teacher" || user.role === "admin")) {
-      void runSearch();
+      const defaultCls = user.class_level || "";
+      if (defaultCls) {
+        setFilterClass(defaultCls);
+      }
+      void syllabusApi
+        .search({ class_level: defaultCls || undefined })
+        .then(setSearchHits)
+        .catch(() => {});
       void loadLibrary();
       void loadTeacherHomeworks();
+      void loadClassStudents(defaultCls || "Class 1");
     }
   }, [user]);
 
@@ -144,6 +167,7 @@ export default function TeacherPage() {
     if (!selectedChapter || selectedChapter.chapter_id !== hit.chapter_id) {
       setSelectedChapter(hit);
       setSelectedQuestions([q]);
+      void loadClassStudents(hit.class_level);
       if (!hwTitle) {
         setHwTitle(`${hit.subject}: Chapter ${hit.chapter_number} - ${hit.chapter_title}`);
       }
@@ -214,6 +238,7 @@ export default function TeacherPage() {
           page_reference: q.page_reference,
         })),
         attachments: hwAttachments,
+        target_student_ids: selectedStudentIds.length > 0 ? selectedStudentIds : undefined,
         deadline: hwDeadline ? new Date(hwDeadline).toISOString() : null,
         status: "assigned",
       });
@@ -356,22 +381,39 @@ export default function TeacherPage() {
             </button>
           </form>
 
-          <div className="mt-5 pt-4 border-t border-[var(--color-bg-muted)] flex items-center justify-between gap-3 text-[12px] text-[var(--color-text-muted)]">
-            <div>
-              <span className="font-medium text-[var(--color-text-primary)]">Demo Teacher:</span>{" "}
-              <code>teacher@school.edu</code> / <code>teacher123</code>
+          <div className="mt-5 pt-4 border-t border-[var(--color-bg-muted)] space-y-2 text-[12px] text-[var(--color-text-muted)]">
+            <div className="font-medium text-[var(--color-text-primary)]">
+              Quick Demo Teacher Login (Class 1 – Class 10):
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setIdentifier("teacher@school.edu");
-                setPassword("teacher123");
-              }}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[6px] bg-[var(--color-surface-lavender)] text-[var(--color-text-primary)] font-medium"
-            >
-              <Sparkles className="w-3 h-3 text-[var(--color-accent-purple)]" />
-              Auto-fill
-            </button>
+            <div className="flex items-center gap-2">
+              <select
+                value={demoTeacherClass}
+                onChange={(e) => setDemoTeacherClass(e.target.value)}
+                className="flex-1 px-2.5 py-1.5 rounded-[6px] border border-[var(--color-surface-border)] bg-[var(--color-bg-white)] text-[12px] text-[var(--color-text-primary)]"
+              >
+                {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
+                  <option key={n} value={String(n)}>
+                    Class {n} Teacher (teacher{n}@school.edu)
+                  </option>
+                ))}
+                <option value="all">General Teacher (teacher@school.edu)</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => {
+                  setIdentifier(
+                    demoTeacherClass === "all"
+                      ? "teacher@school.edu"
+                      : `teacher${demoTeacherClass}@school.edu`
+                  );
+                  setPassword("teacher123");
+                }}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[6px] bg-[var(--color-surface-lavender)] text-[var(--color-text-primary)] font-medium shrink-0"
+              >
+                <Sparkles className="w-3 h-3 text-[var(--color-accent-purple)]" />
+                Auto-fill
+              </button>
+            </div>
           </div>
         </div>
         <div className="mt-6 flex gap-4 text-[14px] text-[var(--color-text-muted)]">
@@ -518,11 +560,18 @@ export default function TeacherPage() {
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                   <select
                     value={filterClass}
-                    onChange={(e) => setFilterClass(e.target.value)}
+                    onChange={(e) => {
+                      setFilterClass(e.target.value);
+                      if (e.target.value) void loadClassStudents(e.target.value);
+                    }}
                     className="px-3 py-2 rounded-[8px] border border-[var(--color-surface-border)] bg-[var(--color-bg-white)] text-[14px]"
                   >
                     <option value="">All Classes</option>
-                    <option value="Class 1">Class 1 (NCERT)</option>
+                    {Array.from({ length: 10 }, (_, i) => `Class ${i + 1}`).map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
                     <option value="JEE">JEE Preparation</option>
                   </select>
                   <input
@@ -690,6 +739,61 @@ export default function TeacherPage() {
                       {selectedChapter.chapter_number}
                     </span>
                   )}
+                </div>
+
+                {/* Select Target Students */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[12px]">
+                    <span className="font-medium text-[var(--color-text-secondary)]">
+                      Assign To Students ({selectedStudentIds.length}/{classStudents.length})
+                    </span>
+                    {classStudents.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedStudentIds(
+                            selectedStudentIds.length === classStudents.length
+                              ? []
+                              : classStudents.map((s) => s.id)
+                          )
+                        }
+                        className="text-[var(--color-accent-purple)] hover:underline"
+                      >
+                        {selectedStudentIds.length === classStudents.length ? "Clear" : "Select All"}
+                      </button>
+                    )}
+                  </div>
+                  <div className="max-h-28 overflow-y-auto space-y-1 border border-[var(--color-surface-border)] rounded-[8px] p-2">
+                    {classStudents.length === 0 ? (
+                      <div className="text-[11px] text-[var(--color-text-muted)]">
+                        No students found for this class.
+                      </div>
+                    ) : (
+                      classStudents.map((stu) => {
+                        const checked = selectedStudentIds.includes(stu.id);
+                        return (
+                          <label
+                            key={stu.id}
+                            className="flex items-center gap-2 text-[12px] cursor-pointer py-0.5"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setSelectedStudentIds((prev) =>
+                                  checked ? prev.filter((id) => id !== stu.id) : [...prev, stu.id]
+                                )
+                              }
+                              className="h-3.5 w-3.5 accent-[var(--color-accent-purple)]"
+                            />
+                            <span className="truncate">
+                              {stu.name} ({stu.user_code})
+                            </span>
+                          </label>
+                        );
+                      })
+                    )}
+                  </div>
                 </div>
 
                 {/* Upload Photo / Pick from Aurax Library */}

@@ -1411,7 +1411,11 @@ export default function AdminPage() {
                   onChange={(e) => setSylClass(e.target.value)}
                   className="px-3.5 py-2 rounded-[8px] border border-[var(--color-surface-border)] bg-[var(--color-bg-white)] text-[14px]"
                 >
-                  <option value="Class 1">Class 1</option>
+                  {Array.from({ length: 10 }, (_, i) => `Class ${i + 1}`).map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
                   <option value="JEE">JEE</option>
                 </select>
                 <input

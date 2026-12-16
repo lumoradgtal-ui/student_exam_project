@@ -20,6 +20,7 @@ from app.schemas import (
     NotificationOut,
     StudentHomeworkSubmitRequest,
     TeacherReviewRequest,
+    UserOut,
 )
 
 router = APIRouter(prefix="/api/homework", tags=["Homework"])
@@ -69,12 +70,16 @@ def _to_submission_out(sub: HomeworkSubmission) -> HomeworkSubmissionOut:
     )
 
 
-def _assign_to_class_students(db: Session, hw: Homework, teacher: User) -> None:
-    students = (
-        db.query(User)
-        .filter(User.role == "student", User.class_level == hw.class_level)
-        .all()
-    )
+def _assign_to_class_students(
+    db: Session,
+    hw: Homework,
+    teacher: User,
+    target_student_ids: Optional[List[int]] = None,
+) -> None:
+    query = db.query(User).filter(User.role == "student", User.class_level == hw.class_level)
+    if target_student_ids:
+        query = query.filter(User.id.in_(target_student_ids))
+    students = query.all()
     for stu in students:
         existing = (
             db.query(HomeworkSubmission)
@@ -95,6 +100,21 @@ def _assign_to_class_students(db: Session, hw: Homework, teacher: User) -> None:
 
 
 # --- Teacher Endpoints ---
+
+
+@router.get("/teacher/students", response_model=List[UserOut])
+def list_class_students(
+    class_level: Optional[str] = None,
+    db: Session = Depends(get_db),
+    teacher: User = Depends(require_teacher),
+):
+    """List students for the requested class (or the teacher's assigned class)."""
+    target_class = class_level or teacher.class_level
+    query = db.query(User).filter(User.role == "student")
+    if target_class:
+        query = query.filter(User.class_level == target_class)
+    students = query.order_by(User.user_code.asc()).all()
+    return [UserOut.model_validate(s) for s in students]
 
 
 @router.post("/teacher", response_model=HomeworkOut, status_code=status.HTTP_201_CREATED)
@@ -124,7 +144,7 @@ def create_homework(
     db.flush()
 
     if hw.status == "assigned":
-        _assign_to_class_students(db, hw, teacher)
+        _assign_to_class_students(db, hw, teacher, payload.target_student_ids)
 
     db.commit()
     refreshed = (
@@ -248,14 +268,18 @@ def list_student_homeworks(
     db: Session = Depends(get_db),
     student: User = Depends(require_student),
 ):
-    query = (
+    """Return assigned homeworks specifically assigned to this student."""
+    items = (
         db.query(Homework)
+        .join(HomeworkSubmission, HomeworkSubmission.homework_id == Homework.id)
         .options(joinedload(Homework.teacher), joinedload(Homework.chapter))
-        .filter(Homework.status == "assigned")
+        .filter(
+            Homework.status == "assigned",
+            HomeworkSubmission.student_id == student.id,
+        )
+        .order_by(Homework.created_at.desc())
+        .all()
     )
-    if student.class_level:
-        query = query.filter(Homework.class_level == student.class_level)
-    items = query.order_by(Homework.created_at.desc()).all()
     return [_to_homework_out(hw) for hw in items]
 
 

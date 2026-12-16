@@ -511,7 +511,51 @@ def test_smart_school_360_syllabus_homework_correction_and_ceo_analytics(test_en
     ceo_res = client.get("/api/ceo/analytics", headers=ceo_headers)
     assert ceo_res.status_code == 200
     ceo_data = ceo_res.json()
-    assert ceo_data["total_books"] == 2
+    assert ceo_data["total_books"] == 11
     assert ceo_data["status_counts"]["completed"] >= 1
     assert any(c["class_level"] == "Class 1" for c in ceo_data["by_class"])
     assert any(c["class_level"] == "JEE" for c in ceo_data["by_class"])
+
+
+def test_class_1_to_10_teacher_student_targeting_and_ceo_breakdown(test_env):
+    client, _ = test_env
+
+    t5_token = _login(client, "/api/auth/teacher/login", "teacher5@school.edu", "teacher123")
+    s5_1_token = _login(client, "/api/auth/student/login", "STU-C5-01", "student123")
+    s5_2_token = _login(client, "/api/auth/student/login", "STU-C5-02", "student123")
+    ceo_token = _login(client, "/api/auth/ceo/login", "ceo@school.edu", "ceo123")
+
+    t5_headers = {"Authorization": f"Bearer {t5_token}"}
+    s5_1_headers = {"Authorization": f"Bearer {s5_1_token}"}
+    s5_2_headers = {"Authorization": f"Bearer {s5_2_token}"}
+    ceo_headers = {"Authorization": f"Bearer {ceo_token}"}
+
+    # Class 5 teacher lists Class 5 students (2 seeded)
+    stu_res = client.get("/api/homework/teacher/students?class_level=Class%205", headers=t5_headers)
+    assert stu_res.status_code == 200
+    c5_students = stu_res.json()
+    assert len(c5_students) == 2
+    stu1_id = next(s["id"] for s in c5_students if s["user_code"] == "STU-C5-01")
+
+    # Assign homework specifically to STU-C5-01 only
+    hw_res = client.post(
+        "/api/homework/teacher",
+        headers=t5_headers,
+        json={
+            "title": "Class 5 Fractions Targeted Task",
+            "class_level": "Class 5",
+            "subject": "Mathematics",
+            "target_student_ids": [stu1_id],
+            "status": "assigned",
+        },
+    )
+    assert hw_res.status_code == 201
+
+    assert len(client.get("/api/homework/student", headers=s5_1_headers).json()) == 1
+    assert len(client.get("/api/homework/student", headers=s5_2_headers).json()) == 0
+
+    # CEO sees all Class 1..Class 10 in by_class
+    ceo_data = client.get("/api/ceo/analytics", headers=ceo_headers).json()
+    class_names = {c["class_level"] for c in ceo_data["by_class"]}
+    for n in range(1, 11):
+        assert f"Class {n}" in class_names

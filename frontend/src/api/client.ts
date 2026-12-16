@@ -306,6 +306,11 @@ export const mediaApi = {
 };
 
 export const homeworkApi = {
+  listClassStudents: (classLevel?: string) => {
+    const q = classLevel ? `?class_level=${encodeURIComponent(classLevel)}` : "";
+    return request<User[]>(`/api/homework/teacher/students${q}`);
+  },
+
   createHomework: (payload: {
     title: string;
     class_level: string;
@@ -314,6 +319,7 @@ export const homeworkApi = {
     instructions?: string;
     selected_questions?: unknown[];
     attachments?: unknown[];
+    target_student_ids?: number[];
     deadline?: string | null;
     status?: "draft" | "assigned";
   }) =>

@@ -75,7 +75,21 @@ def get_ceo_analytics(
     total_subs = len(submissions)
     completion_rate = round((status_counts["completed"] / total_subs) * 100, 1) if total_subs else 0.0
 
-    all_classes = sorted(set(class_hw_counts.keys()) | set(class_sub_stats.keys()))
+    all_classes_set = set(class_hw_counts.keys()) | set(class_sub_stats.keys())
+    # Include all seeded student classes (Class 1..Class 10, JEE) so CEO sees every class
+    for s in db.query(User.class_level).filter(User.role == "student", User.class_level.isnot(None)).distinct().all():
+        if s[0]:
+            all_classes_set.add(s[0])
+
+    def _class_sort_key(name: str):
+        if name.startswith("Class "):
+            try:
+                return (0, int(name.replace("Class ", "").strip()))
+            except ValueError:
+                return (1, 0)
+        return (2, 0)
+
+    all_classes = sorted(all_classes_set, key=lambda c: (_class_sort_key(c), c))
     by_class = []
     for cls in all_classes:
         cs = class_sub_stats[cls]
