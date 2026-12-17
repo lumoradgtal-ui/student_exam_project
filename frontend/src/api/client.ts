@@ -256,7 +256,9 @@ export const syllabusApi = {
     form.append("class_level", payload.class_level);
     form.append("subject", payload.subject);
     form.append("source_type", payload.source_type || "ncert");
-    form.append("chapter_number", String(payload.chapter_number ?? 1));
+    if (payload.chapter_number !== undefined) {
+      form.append("chapter_number", String(payload.chapter_number));
+    }
     if (payload.chapter_title) form.append("chapter_title", payload.chapter_title);
     return request<SyllabusBook>("/api/syllabus/upload", { method: "POST", body: form });
   },
@@ -267,12 +269,16 @@ export const syllabusApi = {
   },
 
   search: (params: {
+    book_id?: number | "";
     class_level?: string;
     subject?: string;
     chapter_number?: number | "";
     q?: string;
   }) => {
     const sp = new URLSearchParams();
+    if (params.book_id !== "" && params.book_id !== undefined) {
+      sp.set("book_id", String(params.book_id));
+    }
     if (params.class_level) sp.set("class_level", params.class_level);
     if (params.subject) sp.set("subject", params.subject);
     if (params.chapter_number !== "" && params.chapter_number !== undefined) {
@@ -329,6 +335,25 @@ export const homeworkApi = {
     }),
 
   listTeacherHomeworks: () => request<Homework[]>("/api/homework/teacher"),
+
+  createExamFromSyllabus: (payload: {
+    title: string;
+    instructions?: string;
+    questions: Array<{
+      question_number: number;
+      question_type: QuestionType;
+      question_text: string;
+      options?: unknown;
+      correct_answer?: unknown;
+      answer_confidence?: ConfidenceLevel;
+      marks?: number;
+    }>;
+    publish?: boolean;
+  }) =>
+    request<ExaminationAdmin>("/api/homework/teacher/create-exam", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   publishDraft: (hwId: number) =>
     request<Homework>(`/api/homework/teacher/${hwId}/publish`, { method: "POST" }),

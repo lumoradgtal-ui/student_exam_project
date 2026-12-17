@@ -100,6 +100,18 @@ class ExtractedExamPayload(BaseModel):
     questions: List[ExtractedQuestionSchema] = Field(default_factory=list)
 
 
+class ExtractedTextbookChapterSchema(BaseModel):
+    chapter_number: int = Field(..., ge=1)
+    chapter_title: str = Field(..., min_length=1)
+    content_summary: Optional[str] = None
+    questions: List[ExtractedQuestionSchema] = Field(default_factory=list)
+
+
+class ExtractedTextbookPayload(BaseModel):
+    title: Optional[str] = None
+    chapters: List[ExtractedTextbookChapterSchema] = Field(default_factory=list)
+
+
 # --- Question CRUD Schemas ---
 
 class QuestionCreate(BaseModel):
@@ -351,6 +363,13 @@ class HomeworkCreateRequest(BaseModel):
     target_student_ids: Optional[List[int]] = None
     deadline: Optional[datetime] = None
     status: Literal["draft", "assigned"] = "assigned"
+
+
+class TeacherCreateExamRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=255)
+    instructions: Optional[str] = None
+    questions: List[QuestionCreate] = Field(..., min_length=1)
+    publish: bool = True
 
 
 class HomeworkOut(BaseModel):

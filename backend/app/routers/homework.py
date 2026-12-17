@@ -7,18 +7,22 @@ from sqlalchemy.orm import Session, joinedload
 from app.auth import get_current_user, require_student, require_teacher
 from app.database import get_db
 from app.models import (
+    Examination,
     Homework,
     HomeworkSubmission,
     Notification,
+    Question,
     SyllabusChapter,
     User,
 )
 from app.schemas import (
+    ExaminationAdminOut,
     HomeworkCreateRequest,
     HomeworkOut,
     HomeworkSubmissionOut,
     NotificationOut,
     StudentHomeworkSubmitRequest,
+    TeacherCreateExamRequest,
     TeacherReviewRequest,
     UserOut,
 )
@@ -154,6 +158,46 @@ def create_homework(
         .first()
     )
     return _to_homework_out(refreshed)
+
+
+@router.post("/teacher/create-exam", response_model=ExaminationAdminOut, status_code=status.HTTP_201_CREATED)
+def teacher_create_exam_from_syllabus(
+    payload: TeacherCreateExamRequest,
+    db: Session = Depends(get_db),
+    teacher: User = Depends(require_teacher),
+):
+    """Create and optionally publish an online Examination directly from selected textbook chapter questions."""
+    now = datetime.now(timezone.utc)
+    total_marks = sum(q.marks or 0.0 for q in payload.questions)
+    exam = Examination(
+        title=payload.title.strip(),
+        instructions=payload.instructions.strip() if payload.instructions else None,
+        total_questions=len(payload.questions),
+        total_marks=total_marks,
+        status="published" if payload.publish else "approved",
+        created_by=teacher.id,
+        published_at=now if payload.publish else None,
+    )
+    db.add(exam)
+    db.flush()
+
+    for idx, q in enumerate(payload.questions, start=1):
+        db.add(
+            Question(
+                examination_id=exam.id,
+                question_number=q.question_number or idx,
+                question_type=q.question_type,
+                question_text=q.question_text.strip(),
+                options=q.options,
+                correct_answer=q.correct_answer,
+                answer_confidence=q.answer_confidence,
+                marks=q.marks if q.marks is not None else 1.0,
+            )
+        )
+
+    db.commit()
+    db.refresh(exam)
+    return ExaminationAdminOut.model_validate(exam)
 
 
 @router.get("/teacher", response_model=List[HomeworkOut])

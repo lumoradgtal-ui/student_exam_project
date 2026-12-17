@@ -22,6 +22,8 @@ import type {
   HomeworkSubmission,
   MediaAsset,
   MediaFolder,
+  QuestionType,
+  SyllabusBook,
   SyllabusQuestion,
   SyllabusSearchHit,
   User,
@@ -45,11 +47,13 @@ export default function TeacherPage() {
   const [authSubmitting, setAuthSubmitting] = useState(false);
 
   // Navigation tabs
-  const [activeTab, setActiveTab] = useState<"assign" | "submissions" | "library">("assign");
+  const [activeTab, setActiveTab] = useState<"assign" | "textbooks" | "submissions" | "library">("assign");
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [bannerSuccess, setBannerSuccess] = useState<string | null>(null);
 
-  // Syllabus search state
+  // Syllabus books & search state
+  const [books, setBooks] = useState<SyllabusBook[]>([]);
+  const [filterBookId, setFilterBookId] = useState<string>("");
   const [filterClass, setFilterClass] = useState("");
   const [filterSubject, setFilterSubject] = useState("");
   const [filterChapter, setFilterChapter] = useState<string>("");
@@ -57,7 +61,16 @@ export default function TeacherPage() {
   const [searchHits, setSearchHits] = useState<SyllabusSearchHit[]>([]);
   const [searching, setSearching] = useState(false);
 
-  // Homework builder state
+  // Teacher full-textbook upload state
+  const [tbTitle, setTbTitle] = useState("");
+  const [tbClass, setTbClass] = useState("Class 1");
+  const [tbSubject, setTbSubject] = useState("Mathematics");
+  const [tbSourceType, setTbSourceType] = useState("ncert");
+  const [tbFile, setTbFile] = useState<File | null>(null);
+  const [tbUploading, setTbUploading] = useState(false);
+
+  // Homework / Exam builder state
+  const [builderMode, setBuilderMode] = useState<"homework" | "exam">("homework");
   const [selectedChapter, setSelectedChapter] = useState<SyllabusSearchHit | null>(null);
   const [selectedQuestions, setSelectedQuestions] = useState<SyllabusQuestion[]>([]);
   const [hwTitle, setHwTitle] = useState("");
@@ -87,10 +100,12 @@ export default function TeacherPage() {
   const [resubmitDate, setResubmitDate] = useState("");
   const [reviewSubmitting, setReviewSubmitting] = useState(false);
 
-  const runSearch = async () => {
+  const runSearch = async (overrideBookId?: string) => {
     setSearching(true);
     try {
+      const bId = overrideBookId !== undefined ? overrideBookId : filterBookId;
       const hits = await syllabusApi.search({
+        book_id: bId ? Number(bId) : "",
         class_level: filterClass || undefined,
         subject: filterSubject || undefined,
         chapter_number: filterChapter ? Number(filterChapter) : "",
@@ -101,6 +116,15 @@ export default function TeacherPage() {
       setBannerError(err instanceof Error ? err.message : "Failed to search syllabus");
     } finally {
       setSearching(false);
+    }
+  };
+
+  const loadBooks = async () => {
+    try {
+      const list = await syllabusApi.listBooks();
+      setBooks(list);
+    } catch {
+      // ignore
     }
   };
 
@@ -138,11 +162,13 @@ export default function TeacherPage() {
       const defaultCls = user.class_level || "";
       if (defaultCls) {
         setFilterClass(defaultCls);
+        setTbClass(defaultCls);
       }
       void syllabusApi
         .search({ class_level: defaultCls || undefined })
         .then(setSearchHits)
         .catch(() => {});
+      void loadBooks();
       void loadLibrary();
       void loadTeacherHomeworks();
       void loadClassStudents(defaultCls || "Class 1");
@@ -223,35 +249,64 @@ export default function TeacherPage() {
     setAssigning(true);
     setBannerError(null);
     try {
-      await homeworkApi.createHomework({
-        title: hwTitle.trim(),
-        class_level: classLevel,
-        subject,
-        chapter_id: selectedChapter?.chapter_id ?? null,
-        instructions: hwInstructions.trim() || undefined,
-        selected_questions: selectedQuestions.map((q) => ({
-          question_number: q.question_number,
-          question_type: q.question_type,
-          question_text: q.question_text,
-          options: q.options,
-          marks: q.marks,
-          page_reference: q.page_reference,
-        })),
-        attachments: hwAttachments,
-        target_student_ids: selectedStudentIds.length > 0 ? selectedStudentIds : undefined,
-        deadline: hwDeadline ? new Date(hwDeadline).toISOString() : null,
-        status: "assigned",
-      });
-      setShowConfirmModal(false);
-      setSelectedQuestions([]);
-      setHwAttachments([]);
-      setHwInstructions("");
-      setHwTitle("");
-      setBannerSuccess(`Homework assigned to ${classLevel} students!`);
-      await loadTeacherHomeworks();
-      setActiveTab("submissions");
+      if (builderMode === "exam") {
+        if (selectedQuestions.length === 0) {
+          setBannerError("Please select at least 1 question from a chapter to create an exam.");
+          setAssigning(false);
+          return;
+        }
+        await homeworkApi.createExamFromSyllabus({
+          title: hwTitle.trim(),
+          instructions: hwInstructions.trim() || undefined,
+          questions: selectedQuestions.map((q, idx) => ({
+            question_number: idx + 1,
+            question_type: (q.question_type || "short_answer") as QuestionType,
+            question_text: q.question_text,
+            options: q.options ?? null,
+            correct_answer: null,
+            answer_confidence: "missing",
+            marks: q.marks ?? 1,
+          })),
+          publish: true,
+        });
+        setShowConfirmModal(false);
+        setSelectedQuestions([]);
+        setHwInstructions("");
+        setHwTitle("");
+        setBannerSuccess(
+          `Online Exam "${hwTitle.trim()}" published! Students can now attend it in their Examinations tab.`
+        );
+      } else {
+        await homeworkApi.createHomework({
+          title: hwTitle.trim(),
+          class_level: classLevel,
+          subject,
+          chapter_id: selectedChapter?.chapter_id ?? null,
+          instructions: hwInstructions.trim() || undefined,
+          selected_questions: selectedQuestions.map((q) => ({
+            question_number: q.question_number,
+            question_type: q.question_type,
+            question_text: q.question_text,
+            options: q.options,
+            marks: q.marks,
+            page_reference: q.page_reference,
+          })),
+          attachments: hwAttachments,
+          target_student_ids: selectedStudentIds.length > 0 ? selectedStudentIds : undefined,
+          deadline: hwDeadline ? new Date(hwDeadline).toISOString() : null,
+          status: "assigned",
+        });
+        setShowConfirmModal(false);
+        setSelectedQuestions([]);
+        setHwAttachments([]);
+        setHwInstructions("");
+        setHwTitle("");
+        setBannerSuccess(`Homework assigned to ${classLevel} students!`);
+        await loadTeacherHomeworks();
+        setActiveTab("submissions");
+      }
     } catch (err) {
-      setBannerError(err instanceof Error ? err.message : "Failed to assign homework");
+      setBannerError(err instanceof Error ? err.message : "Failed to create task/exam");
     } finally {
       setAssigning(false);
     }
@@ -488,6 +543,20 @@ export default function TeacherPage() {
               <button
                 type="button"
                 onClick={() => {
+                  setActiveTab("textbooks");
+                  void loadBooks();
+                }}
+                className={`px-3 py-1.5 rounded-[8px] text-[14px] font-medium ${
+                  activeTab === "textbooks"
+                    ? "bg-[var(--color-accent-purple)] text-[var(--color-bg-white)]"
+                    : "text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)]"
+                }`}
+              >
+                Textbooks
+              </button>
+              <button
+                type="button"
+                onClick={() => {
                   setActiveTab("submissions");
                   void loadTeacherHomeworks();
                 }}
@@ -591,7 +660,7 @@ export default function TeacherPage() {
                   />
                   <button
                     type="button"
-                    onClick={runSearch}
+                    onClick={() => void runSearch()}
                     disabled={searching}
                     className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-[8px] bg-[var(--color-accent-purple)] hover:bg-[var(--color-accent-indigo)] text-[var(--color-bg-white)] text-[14px] font-medium"
                   >
@@ -599,7 +668,22 @@ export default function TeacherPage() {
                     {searching ? "Searching..." : "Search"}
                   </button>
                 </div>
-                <div className="mt-3">
+                <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <select
+                    value={filterBookId}
+                    onChange={(e) => {
+                      setFilterBookId(e.target.value);
+                      void runSearch(e.target.value);
+                    }}
+                    className="px-3.5 py-2 rounded-[8px] border border-[var(--color-surface-border)] bg-[var(--color-bg-white)] text-[14px]"
+                  >
+                    <option value="">All Uploaded Textbooks</option>
+                    {books.map((b) => (
+                      <option key={b.id} value={String(b.id)}>
+                        [{b.class_level}] {b.title} ({b.chapters.length} ch)
+                      </option>
+                    ))}
+                  </select>
                   <input
                     type="text"
                     value={searchQuery}
@@ -688,12 +772,38 @@ export default function TeacherPage() {
             {/* Right col: Homework Draft & Aurax Attachments */}
             <div className="space-y-4">
               <div className="bg-[var(--color-bg-white)] rounded-[16px] border border-[var(--color-surface-border)] shadow-[var(--shadow-md)] p-5 space-y-4 sticky top-20">
-                <h2 className="text-[18px] font-semibold text-[var(--color-text-primary)]">
-                  Homework Builder
-                </h2>
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-[18px] font-semibold text-[var(--color-text-primary)]">
+                    {builderMode === "exam" ? "Exam Builder" : "Homework Builder"}
+                  </h2>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 p-1 rounded-[8px] bg-[var(--color-bg-muted)] text-[12px] font-medium">
+                  <button
+                    type="button"
+                    onClick={() => setBuilderMode("homework")}
+                    className={`py-1.5 rounded-[6px] ${
+                      builderMode === "homework"
+                        ? "bg-[var(--color-bg-white)] text-[var(--color-text-primary)] shadow-[var(--shadow-sm)]"
+                        : "text-[var(--color-text-secondary)]"
+                    }`}
+                  >
+                    Homework / Task
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBuilderMode("exam")}
+                    className={`py-1.5 rounded-[6px] ${
+                      builderMode === "exam"
+                        ? "bg-[var(--color-bg-white)] text-[var(--color-text-primary)] shadow-[var(--shadow-sm)]"
+                        : "text-[var(--color-text-secondary)]"
+                    }`}
+                  >
+                    Online Exam
+                  </button>
+                </div>
                 <div>
                   <label className="block text-[12px] font-medium text-[var(--color-text-secondary)] mb-1">
-                    Homework Title
+                    {builderMode === "exam" ? "Examination Title" : "Homework Title"}
                   </label>
                   <input
                     type="text"
@@ -865,10 +975,155 @@ export default function TeacherPage() {
                   className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-[8px] bg-[var(--color-accent-orange)] hover:bg-[var(--color-accent-orange-dark)] disabled:opacity-50 text-[var(--color-bg-white)] text-[14px] font-medium"
                 >
                   <Send className="w-4 h-4" />
-                  Review &amp; Assign Homework
+                  {builderMode === "exam" ? "Review & Publish Exam" : "Review & Assign Homework"}
                 </button>
               </div>
             </div>
+          </div>
+        )}
+
+        {/* TAB: UPLOAD & BROWSE TEXTBOOKS */}
+        {activeTab === "textbooks" && (
+          <div className="space-y-6">
+            <section className="bg-[var(--color-bg-white)] rounded-[16px] border border-[var(--color-surface-border)] shadow-[var(--shadow-sm)] p-6 space-y-4">
+              <div>
+                <h2 className="text-[18px] font-semibold text-[var(--color-text-primary)]">
+                  Upload Full Textbook (PDF / Image)
+                </h2>
+                <p className="text-[13px] text-[var(--color-text-muted)]">
+                  Upload a full textbook PDF to automatically split it into chapters and questions.
+                </p>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!tbFile || !tbTitle.trim()) return;
+                  setTbUploading(true);
+                  setBannerError(null);
+                  setBannerSuccess(null);
+                  try {
+                    const created = await syllabusApi.uploadBook({
+                      file: tbFile,
+                      title: tbTitle,
+                      class_level: tbClass,
+                      subject: tbSubject,
+                      source_type: tbSourceType,
+                    });
+                    setTbTitle("");
+                    setTbFile(null);
+                    await loadBooks();
+                    setFilterBookId(String(created.id));
+                    setFilterClass(created.class_level);
+                    await runSearch(String(created.id));
+                    setBannerSuccess(
+                      `Uploaded "${created.title}" with ${created.chapters.length} chapter(s)! Select any chapter in Search & Assign.`
+                    );
+                  } catch (err) {
+                    setBannerError(err instanceof Error ? err.message : "Textbook upload failed");
+                  } finally {
+                    setTbUploading(false);
+                  }
+                }}
+                className="grid grid-cols-1 md:grid-cols-4 gap-4"
+              >
+                <input
+                  type="text"
+                  required
+                  value={tbTitle}
+                  onChange={(e) => setTbTitle(e.target.value)}
+                  placeholder="Textbook Title (e.g. Class 5 Science)"
+                  className="md:col-span-2 px-3.5 py-2 rounded-[8px] border border-[var(--color-surface-border)] text-[14px]"
+                />
+                <select
+                  value={tbClass}
+                  onChange={(e) => setTbClass(e.target.value)}
+                  className="px-3.5 py-2 rounded-[8px] border border-[var(--color-surface-border)] bg-[var(--color-bg-white)] text-[14px]"
+                >
+                  {Array.from({ length: 10 }, (_, i) => `Class ${i + 1}`).map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                  <option value="JEE">JEE</option>
+                </select>
+                <input
+                  type="text"
+                  required
+                  value={tbSubject}
+                  onChange={(e) => setTbSubject(e.target.value)}
+                  placeholder="Subject"
+                  className="px-3.5 py-2 rounded-[8px] border border-[var(--color-surface-border)] text-[14px]"
+                />
+                <select
+                  value={tbSourceType}
+                  onChange={(e) => setTbSourceType(e.target.value)}
+                  className="px-3.5 py-2 rounded-[8px] border border-[var(--color-surface-border)] bg-[var(--color-bg-white)] text-[14px]"
+                >
+                  <option value="ncert">NCERT Textbook</option>
+                  <option value="dynamic">School Dynamic Syllabus</option>
+                </select>
+                <div className="md:col-span-2">
+                  <input
+                    type="file"
+                    required
+                    accept=".pdf,.png,.jpg,.jpeg"
+                    onChange={(e) => setTbFile(e.target.files?.[0] || null)}
+                    className="w-full text-[14px]"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={tbUploading || !tbFile}
+                  className="py-2.5 px-4 rounded-[8px] bg-[var(--color-accent-orange)] hover:bg-[var(--color-accent-orange-dark)] disabled:opacity-50 text-[var(--color-bg-white)] text-[14px] font-medium"
+                >
+                  {tbUploading ? "Extracting Chapters..." : "Upload Full Textbook"}
+                </button>
+              </form>
+            </section>
+
+            <section className="bg-[var(--color-bg-white)] rounded-[16px] border border-[var(--color-surface-border)] shadow-[var(--shadow-sm)] p-6 space-y-4">
+              <h2 className="text-[16px] font-semibold text-[var(--color-text-primary)]">
+                Uploaded Textbooks ({books.length})
+              </h2>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {books.map((bk) => (
+                  <div
+                    key={bk.id}
+                    className="p-4 rounded-[12px] border border-[var(--color-surface-border)] flex flex-col justify-between gap-3"
+                  >
+                    <div>
+                      <div className="flex items-center gap-2 mb-1">
+                        <span className="px-2 py-0.5 rounded-[50px] bg-[var(--color-surface-blue)] text-[11px] font-medium">
+                          {bk.class_level}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-[50px] bg-[var(--color-surface-lavender)] text-[11px] font-medium">
+                          {bk.subject}
+                        </span>
+                      </div>
+                      <div className="font-semibold text-[15px] text-[var(--color-text-primary)]">
+                        {bk.title}
+                      </div>
+                      <div className="text-[12px] text-[var(--color-text-muted)] mt-1">
+                        {bk.chapters.length} chapter(s):{" "}
+                        {bk.chapters.map((c) => `Ch ${c.chapter_number}`).join(", ")}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFilterBookId(String(bk.id));
+                        setFilterClass(bk.class_level);
+                        setActiveTab("assign");
+                        void runSearch(String(bk.id));
+                      }}
+                      className="self-start px-3.5 py-1.5 rounded-[8px] bg-[var(--color-accent-purple)] text-[var(--color-bg-white)] text-[12px] font-medium"
+                    >
+                      Select Chapters &amp; Create Exam / Homework
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </section>
           </div>
         )}
 
@@ -1098,13 +1353,14 @@ export default function TeacherPage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#01202B]/40 px-4">
           <div className="bg-[var(--color-bg-white)] rounded-[16px] max-w-lg w-full p-6 shadow-[var(--shadow-xl)] border border-[var(--color-surface-border)] space-y-4">
             <h2 className="text-[18px] font-semibold text-[var(--color-text-primary)]">
-              Confirm &amp; Assign Homework
+              {builderMode === "exam" ? "Confirm & Publish Online Exam" : "Confirm & Assign Homework"}
             </h2>
             <div className="p-3.5 rounded-[8px] bg-[var(--color-bg-subtle)] border border-[var(--color-surface-border)] text-[14px] space-y-1">
               <div className="font-semibold">{hwTitle}</div>
               <div className="text-[12px] text-[var(--color-text-muted)]">
-                Class: {selectedChapter?.class_level || filterClass || "Class 1"} · Questions:{" "}
-                {selectedQuestions.length} · Attachments: {hwAttachments.length}
+                {builderMode === "exam"
+                  ? `Mode: Published Online Exam · Questions: ${selectedQuestions.length}`
+                  : `Class: ${selectedChapter?.class_level || filterClass || "Class 1"} · Questions: ${selectedQuestions.length} · Attachments: ${hwAttachments.length}`}
               </div>
               {hwInstructions && <p className="text-[12px] mt-1">{hwInstructions}</p>}
             </div>
@@ -1122,7 +1378,11 @@ export default function TeacherPage() {
                 onClick={handleAssignHomework}
                 className="px-4 py-2 rounded-[8px] bg-[var(--color-accent-orange)] hover:bg-[var(--color-accent-orange-dark)] text-[var(--color-bg-white)] text-[14px] font-medium"
               >
-                {assigning ? "Assigning..." : "Confirm & Notify Students"}
+                {assigning
+                  ? "Processing..."
+                  : builderMode === "exam"
+                  ? "Publish Exam Now"
+                  : "Confirm & Notify Students"}
               </button>
             </div>
           </div>

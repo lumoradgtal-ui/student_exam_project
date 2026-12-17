@@ -10,7 +10,11 @@ from app.auth import get_current_user, require_admin, require_teacher
 from app.database import get_db
 from app.models import SyllabusBook, SyllabusChapter, SyllabusQuestion, User
 from app.schemas import SyllabusBookOut, SyllabusQuestionOut, SyllabusSearchHit
-from app.services.ai_extractor import AIExtractionError, extract_questions_with_ai
+from app.services.ai_extractor import (
+    AIExtractionError,
+    extract_questions_with_ai,
+    extract_textbook_chapters_with_ai,
+)
 from app.services.document_processor import DocumentProcessingError, extract_document_content
 from app.storage import get_storage_backend
 
@@ -26,12 +30,12 @@ async def upload_and_digitise_syllabus(
     class_level: str = Form(...),
     subject: str = Form(...),
     source_type: str = Form("ncert"),
-    chapter_number: int = Form(1),
+    chapter_number: Optional[int] = Form(None),
     chapter_title: Optional[str] = Form(None),
     db: Session = Depends(get_db),
     staff: User = Depends(require_teacher),
 ):
-    """Upload an NCERT or dynamic syllabus PDF/image and digitise it into searchable chapters & questions."""
+    """Upload a full multi-chapter textbook or single chapter PDF/image and digitise it."""
     if not file.filename:
         raise HTTPException(status_code=400, detail="Filename is required")
 
@@ -59,41 +63,82 @@ async def upload_and_digitise_syllabus(
     db.add(book)
     db.flush()
 
-    extracted_questions = []
-    summary_text = ""
-    try:
-        doc_content = extract_document_content(file_path, file.filename)
-        # Keep summary concise from extracted text
-        summary_text = doc_content.raw_text[:600].strip()
-        # Limit raw text sent to AI for large textbooks to first 18,000 chars for fast, reliable extraction
-        ai_payload = extract_questions_with_ai(doc_content.raw_text[:18000])
-        extracted_questions = ai_payload.questions
-    except (DocumentProcessingError, AIExtractionError) as exc:
-        # Still create the chapter so teacher/admin can see the uploaded textbook even if AI extraction had a hiccup
-        summary_text = f"Uploaded textbook ({file.filename}). Extraction note: {exc}"
+    if chapter_number is None:
+        # Full multi-chapter textbook mode
+        parsed_chapters = []
+        fallback_summary = ""
+        try:
+            doc_content = extract_document_content(file_path, file.filename)
+            fallback_summary = doc_content.raw_text[:600].strip()
+            textbook_payload = extract_textbook_chapters_with_ai(doc_content.raw_text[:28000])
+            parsed_chapters = textbook_payload.chapters
+        except (DocumentProcessingError, AIExtractionError) as exc:
+            fallback_summary = f"Uploaded textbook ({file.filename}). Extraction note: {exc}"
 
-    ch_title = (chapter_title or "").strip() or f"{subject.strip()} - Chapter {chapter_number}"
-    chapter = SyllabusChapter(
-        book_id=book.id,
-        chapter_number=chapter_number,
-        chapter_title=ch_title,
-        content_summary=summary_text or f"Digitised content from {file.filename}",
-    )
-    db.add(chapter)
-    db.flush()
-
-    for idx, q in enumerate(extracted_questions, start=1):
-        db.add(
-            SyllabusQuestion(
-                chapter_id=chapter.id,
-                question_number=q.question_number or idx,
-                question_type=q.question_type,
-                question_text=q.question.strip(),
-                options=q.options,
-                marks=q.marks if q.marks is not None else 1.0,
-                page_reference=None,
+        if parsed_chapters:
+            for ch_idx, ch_data in enumerate(parsed_chapters, start=1):
+                chapter = SyllabusChapter(
+                    book_id=book.id,
+                    chapter_number=ch_data.chapter_number or ch_idx,
+                    chapter_title=ch_data.chapter_title.strip(),
+                    content_summary=(ch_data.content_summary or "").strip() or fallback_summary,
+                )
+                db.add(chapter)
+                db.flush()
+                for q_idx, q in enumerate(ch_data.questions, start=1):
+                    db.add(
+                        SyllabusQuestion(
+                            chapter_id=chapter.id,
+                            question_number=q.question_number or q_idx,
+                            question_type=q.question_type,
+                            question_text=q.question.strip(),
+                            options=q.options,
+                            marks=q.marks if q.marks is not None else 1.0,
+                            page_reference=None,
+                        )
+                    )
+        else:
+            db.add(
+                SyllabusChapter(
+                    book_id=book.id,
+                    chapter_number=1,
+                    chapter_title=(chapter_title or "").strip() or f"{subject.strip()} - Chapter 1",
+                    content_summary=fallback_summary or f"Digitised content from {file.filename}",
+                )
             )
+    else:
+        extracted_questions = []
+        summary_text = ""
+        try:
+            doc_content = extract_document_content(file_path, file.filename)
+            summary_text = doc_content.raw_text[:600].strip()
+            ai_payload = extract_questions_with_ai(doc_content.raw_text[:18000])
+            extracted_questions = ai_payload.questions
+        except (DocumentProcessingError, AIExtractionError) as exc:
+            summary_text = f"Uploaded textbook ({file.filename}). Extraction note: {exc}"
+
+        ch_title = (chapter_title or "").strip() or f"{subject.strip()} - Chapter {chapter_number}"
+        chapter = SyllabusChapter(
+            book_id=book.id,
+            chapter_number=chapter_number,
+            chapter_title=ch_title,
+            content_summary=summary_text or f"Digitised content from {file.filename}",
         )
+        db.add(chapter)
+        db.flush()
+
+        for idx, q in enumerate(extracted_questions, start=1):
+            db.add(
+                SyllabusQuestion(
+                    chapter_id=chapter.id,
+                    question_number=q.question_number or idx,
+                    question_type=q.question_type,
+                    question_text=q.question.strip(),
+                    options=q.options,
+                    marks=q.marks if q.marks is not None else 1.0,
+                    page_reference=None,
+                )
+            )
 
     db.commit()
     refreshed = (
@@ -125,6 +170,7 @@ def list_syllabus_books(
 
 @router.get("/search", response_model=List[SyllabusSearchHit])
 def search_syllabus(
+    book_id: Optional[int] = None,
     class_level: Optional[str] = None,
     subject: Optional[str] = None,
     chapter_number: Optional[int] = None,
@@ -132,13 +178,15 @@ def search_syllabus(
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
-    """Search digitised syllabus by class, subject, chapter number, or keyword."""
+    """Search digitised syllabus by textbook, class, subject, chapter number, or keyword."""
     query = (
         db.query(SyllabusChapter)
         .join(SyllabusBook, SyllabusChapter.book_id == SyllabusBook.id)
         .options(joinedload(SyllabusChapter.book), joinedload(SyllabusChapter.questions))
     )
 
+    if book_id is not None:
+        query = query.filter(SyllabusBook.id == book_id)
     if class_level:
         query = query.filter(SyllabusBook.class_level == class_level)
     if subject:

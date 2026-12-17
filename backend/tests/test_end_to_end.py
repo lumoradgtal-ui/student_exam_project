@@ -11,7 +11,12 @@ from sqlalchemy.orm import sessionmaker
 
 from app.database import Base, get_db
 from app.main import app
-from app.schemas import ExtractedExamPayload, ExtractedQuestionSchema
+from app.schemas import (
+    ExtractedExamPayload,
+    ExtractedQuestionSchema,
+    ExtractedTextbookChapterSchema,
+    ExtractedTextbookPayload,
+)
 from app.storage import LocalStorageBackend
 from init_db import seed_default_users, seed_demo_syllabus_and_homework
 
@@ -559,3 +564,100 @@ def test_class_1_to_10_teacher_student_targeting_and_ceo_breakdown(test_env):
     class_names = {c["class_level"] for c in ceo_data["by_class"]}
     for n in range(1, 11):
         assert f"Class {n}" in class_names
+
+
+def test_teacher_full_textbook_upload_and_exam_creation(test_env):
+    client, _ = test_env
+
+    t3_token = _login(client, "/api/auth/teacher/login", "teacher3@school.edu", "teacher123")
+    s3_token = _login(client, "/api/auth/student/login", "STU-C3-01", "student123")
+    t3_headers = {"Authorization": f"Bearer {t3_token}"}
+    s3_headers = {"Authorization": f"Bearer {s3_token}"}
+
+    pdf_bytes = _create_digital_pdf_bytes(
+        [
+            "Chapter 1: Numbers",
+            "Q1. Write 100 in words.",
+            "Chapter 2: Shapes",
+            "Q1. How many sides does a triangle have? A. 2 B. 3 C. 4 D. 5",
+        ]
+    )
+    multi_ch = ExtractedTextbookPayload(
+        title="Class 3 Math Full Book",
+        chapters=[
+            ExtractedTextbookChapterSchema(
+                chapter_number=1,
+                chapter_title="Numbers",
+                content_summary="Reading and writing numbers",
+                questions=[
+                    ExtractedQuestionSchema(
+                        question_number=1,
+                        question_type="short_answer",
+                        question="Write 100 in words.",
+                        marks=2,
+                    )
+                ],
+            ),
+            ExtractedTextbookChapterSchema(
+                chapter_number=2,
+                chapter_title="Shapes",
+                content_summary="Basic 2D shapes",
+                questions=[
+                    ExtractedQuestionSchema(
+                        question_number=1,
+                        question_type="mcq",
+                        question="How many sides does a triangle have?",
+                        options=["2", "3", "4", "5"],
+                        correct_answer="3",
+                        answer_confidence="high",
+                        marks=1,
+                    )
+                ],
+            ),
+        ],
+    )
+
+    with (
+        patch("app.routers.syllabus.get_storage_backend", return_value=LocalStorageBackend(str(client.app.dependency_overrides and "backend/uploads" or "uploads"))),
+        patch("app.routers.syllabus.extract_textbook_chapters_with_ai", return_value=multi_ch),
+    ):
+        up = client.post(
+            "/api/syllabus/upload",
+            headers=t3_headers,
+            files={"file": ("class3_math.pdf", pdf_bytes, "application/pdf")},
+            data={"title": "Class 3 Math Full Book", "class_level": "Class 3", "subject": "Mathematics"},
+        )
+    assert up.status_code == 201, up.text
+    book_data = up.json()
+    assert len(book_data["chapters"]) == 2
+    book_id = book_data["id"]
+
+    # Teacher selects that textbook and creates an online exam from Chapter 2
+    hits = client.get(f"/api/syllabus/search?book_id={book_id}&chapter_number=2", headers=t3_headers).json()
+    assert len(hits) == 1
+    ch2_q = hits[0]["questions"][0]
+
+    exam_res = client.post(
+        "/api/homework/teacher/create-exam",
+        headers=t3_headers,
+        json={
+            "title": "Class 3 Shapes Quiz",
+            "instructions": "Answer carefully",
+            "questions": [
+                {
+                    "question_number": 1,
+                    "question_type": ch2_q["question_type"],
+                    "question_text": ch2_q["question_text"],
+                    "options": ch2_q["options"],
+                    "marks": ch2_q["marks"],
+                }
+            ],
+            "publish": True,
+        },
+    )
+    assert exam_res.status_code == 201, exam_res.text
+    assert exam_res.json()["status"] == "published"
+
+    # Student sees the published exam in their Examinations list
+    stu_exams = client.get("/api/student/examinations", headers=s3_headers).json()
+    assert any(e["title"] == "Class 3 Shapes Quiz" for e in stu_exams)

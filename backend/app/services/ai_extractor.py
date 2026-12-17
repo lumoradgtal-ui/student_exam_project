@@ -5,7 +5,7 @@ from typing import Optional
 from pydantic import ValidationError
 
 from app.config import get_settings
-from app.schemas import ExtractedExamPayload
+from app.schemas import ExtractedExamPayload, ExtractedTextbookPayload
 
 
 class AIExtractionError(Exception):
@@ -162,4 +162,103 @@ def extract_questions_with_ai(raw_text: str) -> ExtractedExamPayload:
             "AI could not identify any questions in the uploaded document. You can add questions manually."
         )
 
+    return validated
+
+
+TEXTBOOK_SYSTEM_PROMPT = """You are an expert curriculum and textbook parser.
+Your task is to convert raw text extracted from a multi-chapter textbook into a structured JSON object organized by chapters.
+
+Rules:
+1. Identify each chapter in order (`chapter_number`, `chapter_title`, `content_summary`).
+2. Under each chapter, extract all exercise/practice questions in order using `question_type` in:
+   "mcq", "fill_in_the_blanks", "match_the_following", "true_false", "short_answer", "long_answer".
+3. If the textbook only has one chapter or no explicit chapter headings, group all content under Chapter 1.
+4. Return ONLY valid JSON matching:
+{
+  "title": "string or null",
+  "chapters": [
+    {
+      "chapter_number": 1,
+      "chapter_title": "string",
+      "content_summary": "brief 1-2 sentence summary",
+      "questions": [
+        {
+          "question_number": 1,
+          "question_type": "short_answer",
+          "question": "string",
+          "options": ["..."] or null,
+          "correct_answer": "string" or null,
+          "answer_confidence": "high" | "medium" | "low" | "missing",
+          "marks": 1
+        }
+      ]
+    }
+  ]
+}
+"""
+
+
+def extract_textbook_chapters_with_ai(raw_text: str) -> ExtractedTextbookPayload:
+    """Extract multiple chapters and their questions from a full textbook document."""
+    if not raw_text or not raw_text.strip():
+        raise AIExtractionError("Cannot extract chapters from empty text.")
+
+    settings = get_settings()
+    provider = settings.LLM_PROVIDER.strip().lower()
+    prompt_body = f"Parse all chapters and questions from this textbook text:\n\n{raw_text}"
+
+    if provider == "gemini":
+        if not settings.GEMINI_API_KEY:
+            raise AIExtractionError("GEMINI_API_KEY is not configured.")
+        from google import genai
+        from google.genai import types
+
+        client = genai.Client(api_key=settings.GEMINI_API_KEY)
+        try:
+            response = client.models.generate_content(
+                model=settings.GEMINI_MODEL,
+                contents=prompt_body,
+                config=types.GenerateContentConfig(
+                    system_instruction=TEXTBOOK_SYSTEM_PROMPT,
+                    response_mime_type="application/json",
+                    temperature=0.1,
+                ),
+            )
+            raw_response = response.text or ""
+        except Exception as exc:
+            raise AIExtractionError(f"Gemini API request failed: {exc}") from exc
+    elif provider in {"openai", "openai_compatible"}:
+        if not settings.OPENAI_API_KEY:
+            raise AIExtractionError("OPENAI_API_KEY is not configured.")
+        from openai import OpenAI
+
+        kwargs = {"api_key": settings.OPENAI_API_KEY}
+        if settings.OPENAI_BASE_URL:
+            kwargs["base_url"] = settings.OPENAI_BASE_URL
+        client = OpenAI(**kwargs)
+        try:
+            response = client.chat.completions.create(
+                model=settings.OPENAI_MODEL,
+                temperature=0.1,
+                response_format={"type": "json_object"},
+                messages=[
+                    {"role": "system", "content": TEXTBOOK_SYSTEM_PROMPT},
+                    {"role": "user", "content": prompt_body},
+                ],
+            )
+            raw_response = response.choices[0].message.content or ""
+        except Exception as exc:
+            raise AIExtractionError(f"OpenAI API request failed: {exc}") from exc
+    else:
+        raise AIExtractionError(f"Unsupported LLM_PROVIDER: {settings.LLM_PROVIDER}")
+
+    cleaned_json = _strip_markdown_fences(raw_response)
+    try:
+        parsed = json.loads(cleaned_json)
+        validated = ExtractedTextbookPayload.model_validate(parsed)
+    except (json.JSONDecodeError, ValidationError) as exc:
+        raise AIExtractionError(f"AI textbook output failed validation: {exc}") from exc
+
+    if not validated.chapters:
+        raise AIExtractionError("AI could not identify any chapters in the uploaded textbook.")
     return validated
