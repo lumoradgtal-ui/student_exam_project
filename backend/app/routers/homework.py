@@ -1,7 +1,8 @@
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from sqlalchemy.orm import Session, joinedload
 
 from app.auth import get_current_user, require_student, require_teacher
@@ -29,7 +30,13 @@ from app.schemas import (
     TeacherReviewRequest,
     UserOut,
 )
-from app.services.ai_extractor import AIExtractionError, ask_ai_tutor
+from app.services.ai_extractor import (
+    AIExtractionError,
+    ask_ai_tutor,
+    evaluate_student_homework_with_ai,
+)
+from app.services.document_processor import DocumentProcessingError, extract_document_content
+from app.storage import get_storage_backend
 
 router = APIRouter(prefix="/api/homework", tags=["Homework"])
 
@@ -51,6 +58,7 @@ def _to_homework_out(hw: Homework) -> HomeworkOut:
         attachments=hw.attachments or [],
         deadline=hw.deadline,
         status=hw.status,
+        answer_key_text=hw.answer_key_text,
         created_at=hw.created_at,
     )
 
@@ -72,6 +80,10 @@ def _to_submission_out(sub: HomeworkSubmission) -> HomeworkSubmissionOut:
         pending_highlights=sub.pending_highlights,
         resubmission_deadline=sub.resubmission_deadline,
         submission_history=sub.submission_history or [],
+        ai_score=sub.ai_score,
+        ai_max_score=sub.ai_max_score,
+        ai_verdict=sub.ai_verdict,
+        ai_evaluation=sub.ai_evaluation,
         submitted_at=sub.submitted_at,
         completed_at=sub.completed_at,
         updated_at=sub.updated_at,
@@ -306,6 +318,131 @@ def review_student_submission(
     db.commit()
     db.refresh(sub)
     return _to_submission_out(sub)
+
+
+@router.post("/teacher/{hw_id}/auto-grade", response_model=List[HomeworkSubmissionOut])
+async def auto_grade_homework_submissions(
+    hw_id: int,
+    answer_key_text: Optional[str] = Form(None),
+    file: Optional[UploadFile] = File(None),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_teacher),
+):
+    """Upload a reference answer key once and have AI automatically check all submitted student work."""
+    hw = db.query(Homework).filter(Homework.id == hw_id).first()
+    if not hw:
+        raise HTTPException(status_code=404, detail="Homework not found")
+
+    storage = get_storage_backend()
+    combined_key_parts: list[str] = []
+    if answer_key_text and answer_key_text.strip():
+        combined_key_parts.append(answer_key_text.strip())
+
+    if file and file.filename:
+        content = await file.read()
+        if content:
+            stored_path = storage.save_file(content, file.filename)
+            hw.answer_key_file_path = stored_path
+            try:
+                doc_content = extract_document_content(storage.get_file_path(stored_path), file.filename)
+                if doc_content.raw_text:
+                    combined_key_parts.append(doc_content.raw_text)
+            except DocumentProcessingError:
+                pass
+
+    final_key = "\n\n".join(combined_key_parts).strip() or (hw.answer_key_text or "").strip()
+    if not final_key:
+        raise HTTPException(
+            status_code=400,
+            detail="Please provide answer key text or upload a readable answer key PDF/image.",
+        )
+
+    hw.answer_key_text = final_key
+    db.flush()
+
+    subs = (
+        db.query(HomeworkSubmission)
+        .options(joinedload(HomeworkSubmission.student), joinedload(HomeworkSubmission.homework))
+        .filter(HomeworkSubmission.homework_id == hw_id)
+        .order_by(HomeworkSubmission.updated_at.desc())
+        .all()
+    )
+
+    q_lines = "\n".join(
+        f"- {q.get('question_text', '')}" for q in (hw.selected_questions or [])
+    )
+    questions_context = f"Instructions: {hw.instructions or 'None'}\nQuestions:\n{q_lines}"
+
+    for sub in subs:
+        if sub.status == "pending":
+            continue
+
+        student_parts: list[str] = []
+        if sub.answer_text and sub.answer_text.strip():
+            student_parts.append(sub.answer_text.strip())
+        for uf in sub.uploaded_files or []:
+            fpath = uf.get("file_path")
+            if fpath:
+                disk_path = storage.get_file_path(fpath)
+                if disk_path.exists():
+                    try:
+                        extracted = extract_document_content(disk_path, uf.get("title") or disk_path.name)
+                        if extracted.raw_text:
+                            student_parts.append(extracted.raw_text)
+                    except DocumentProcessingError:
+                        pass
+
+        student_work = "\n\n".join(student_parts).strip()
+        try:
+            result = evaluate_student_homework_with_ai(
+                homework_title=hw.title,
+                questions_text=questions_context,
+                answer_key_text=final_key,
+                student_submission_text=student_work,
+            )
+        except AIExtractionError as exc:
+            raise HTTPException(status_code=503, detail=str(exc))
+
+        sub.ai_score = result["score"]
+        sub.ai_max_score = result["max_score"]
+        sub.ai_verdict = result["verdict"]
+        sub.ai_evaluation = result["feedback"]
+        sub.teacher_feedback = result["feedback"]
+        sub.pending_highlights = result["pending_highlights"]
+
+        if result["verdict"] == "correct":
+            sub.status = "completed"
+            sub.completed_at = datetime.now(timezone.utc)
+            db.add(
+                Notification(
+                    user_id=sub.student_id,
+                    title=f"Checked & Completed: {hw.title}",
+                    message=f"Score: {result['score']}/{result['max_score']}. {result['feedback']}",
+                    link_type="homework_completed",
+                    reference_id=hw.id,
+                )
+            )
+        else:
+            sub.status = "correction_required"
+            db.add(
+                Notification(
+                    user_id=sub.student_id,
+                    title=f"Correction Needed: {hw.title}",
+                    message=result["pending_highlights"] or result["feedback"],
+                    link_type="correction_required",
+                    reference_id=hw.id,
+                )
+            )
+
+    db.commit()
+    refreshed_subs = (
+        db.query(HomeworkSubmission)
+        .options(joinedload(HomeworkSubmission.student), joinedload(HomeworkSubmission.homework))
+        .filter(HomeworkSubmission.homework_id == hw_id)
+        .order_by(HomeworkSubmission.updated_at.desc())
+        .all()
+    )
+    return [_to_submission_out(s) for s in refreshed_subs]
 
 
 # --- Student Endpoints ---

@@ -388,6 +388,7 @@ class HomeworkOut(BaseModel):
     attachments: Optional[List[Any]] = None
     deadline: Optional[datetime] = None
     status: str
+    answer_key_text: Optional[str] = None
     created_at: datetime
 
 
@@ -407,6 +408,10 @@ class HomeworkSubmissionOut(BaseModel):
     pending_highlights: Optional[str] = None
     resubmission_deadline: Optional[datetime] = None
     submission_history: Optional[List[Any]] = None
+    ai_score: Optional[float] = None
+    ai_max_score: Optional[float] = None
+    ai_verdict: Optional[str] = None
+    ai_evaluation: Optional[str] = None
     submitted_at: Optional[datetime] = None
     completed_at: Optional[datetime] = None
     updated_at: datetime

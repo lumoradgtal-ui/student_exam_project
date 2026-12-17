@@ -259,6 +259,8 @@ class Homework(Base):
     attachments: Mapped[object | None] = mapped_column(JSONType, nullable=True)
     deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     status: Mapped[str] = mapped_column(String(30), default="assigned", nullable=False, index=True)  # "draft" | "assigned"
+    answer_key_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    answer_key_file_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
     teacher: Mapped["User"] = relationship("User")
@@ -289,6 +291,10 @@ class HomeworkSubmission(Base):
     pending_highlights: Mapped[str | None] = mapped_column(Text, nullable=True)
     resubmission_deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     submission_history: Mapped[object | None] = mapped_column(JSONType, nullable=True)
+    ai_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ai_max_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ai_verdict: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    ai_evaluation: Mapped[str | None] = mapped_column(Text, nullable=True)
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(

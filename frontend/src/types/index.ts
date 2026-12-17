@@ -232,6 +232,7 @@ export interface Homework {
   }>;
   deadline: string | null;
   status: "draft" | "assigned";
+  answer_key_text?: string | null;
   created_at: string;
 }
 
@@ -261,6 +262,10 @@ export interface HomeworkSubmission {
     teacher_feedback?: string | null;
     pending_highlights?: string | null;
   }>;
+  ai_score?: number | null;
+  ai_max_score?: number | null;
+  ai_verdict?: string | null;
+  ai_evaluation?: string | null;
   submitted_at: string | null;
   completed_at: string | null;
   updated_at: string;

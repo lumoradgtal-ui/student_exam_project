@@ -101,6 +101,11 @@ export default function TeacherPage() {
   const [resubmitDate, setResubmitDate] = useState("");
   const [reviewSubmitting, setReviewSubmitting] = useState(false);
 
+  // AI batch auto-grade state
+  const [answerKeyText, setAnswerKeyText] = useState("");
+  const [answerKeyFile, setAnswerKeyFile] = useState<File | null>(null);
+  const [autoGrading, setAutoGrading] = useState(false);
+
   const runSearch = async (overrideBookId?: string) => {
     setSearching(true);
     try {
@@ -347,11 +352,34 @@ export default function TeacherPage() {
   const openSubmissionsForHomework = async (hw: Homework) => {
     setSelectedHomework(hw);
     setReviewTarget(null);
+    setAnswerKeyText(hw.answer_key_text || "");
+    setAnswerKeyFile(null);
     try {
       const list = await homeworkApi.listSubmissions(hw.id);
       setSubmissions(list);
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : "Failed to load submissions");
+    }
+  };
+
+  const handleAutoGradeAll = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedHomework) return;
+    setAutoGrading(true);
+    setBannerError(null);
+    setBannerSuccess(null);
+    try {
+      const updated = await homeworkApi.autoGradeHomework(selectedHomework.id, {
+        answerKeyText,
+        file: answerKeyFile,
+      });
+      setSubmissions(updated);
+      setAnswerKeyFile(null);
+      setBannerSuccess("AI finished checking all submitted student work!");
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "AI auto-check failed");
+    } finally {
+      setAutoGrading(false);
     }
   };
 
@@ -1307,6 +1335,47 @@ export default function TeacherPage() {
                     </div>
                   </div>
 
+                  {/* AI Batch Auto-Check Box */}
+                  <form
+                    onSubmit={handleAutoGradeAll}
+                    className="p-4 rounded-[12px] bg-[var(--color-surface-lavender)] border border-[var(--color-accent-purple)] space-y-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <div className="text-[14px] font-semibold text-[var(--color-text-primary)] flex items-center gap-1.5">
+                          <Sparkles className="w-4 h-4 text-[var(--color-accent-purple)]" />
+                          AI Auto-Check All Submissions
+                        </div>
+                        <p className="text-[12px] text-[var(--color-text-secondary)]">
+                          Upload or type the answer key once — AI checks every submitted student&apos;s work automatically. You can still review any student below if needed.
+                        </p>
+                      </div>
+                    </div>
+                    <textarea
+                      rows={2}
+                      value={answerKeyText}
+                      onChange={(e) => setAnswerKeyText(e.target.value)}
+                      placeholder="Type reference answer key (e.g. Q1: 9 mangoes, Q2: 12 stars)..."
+                      className="w-full px-3 py-2 rounded-[8px] border border-[var(--color-surface-border)] bg-[var(--color-bg-white)] text-[13px]"
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <input
+                        type="file"
+                        accept=".pdf,.png,.jpg,.jpeg"
+                        onChange={(e) => setAnswerKeyFile(e.target.files?.[0] || null)}
+                        className="text-[12px]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={autoGrading || (!answerKeyText.trim() && !answerKeyFile)}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[8px] bg-[var(--color-accent-orange)] hover:bg-[var(--color-accent-orange-dark)] disabled:opacity-50 text-[var(--color-bg-white)] text-[13px] font-medium"
+                      >
+                        <Sparkles className="w-4 h-4" />
+                        {autoGrading ? "AI Checking All..." : "Upload Answer Key & Auto-Check All"}
+                      </button>
+                    </div>
+                  </form>
+
                   {submissions.map((sub) => (
                     <div
                       key={sub.id}
@@ -1333,6 +1402,23 @@ export default function TeacherPage() {
                       {sub.answer_text && (
                         <div className="p-3 rounded-[8px] bg-[var(--color-bg-subtle)] text-[14px] whitespace-pre-wrap">
                           {sub.answer_text}
+                        </div>
+                      )}
+
+                      {sub.ai_evaluation && (
+                        <div className="p-3 rounded-[8px] bg-[var(--color-bg-peach)] border border-[var(--color-accent-orange)] text-[12px] space-y-1">
+                          <div className="flex items-center justify-between font-semibold text-[var(--color-text-primary)]">
+                            <span>
+                              AI Check Result:{" "}
+                              {(sub.ai_verdict || "checked").replace(/_/g, " ").toUpperCase()}
+                            </span>
+                            {sub.ai_score !== null && sub.ai_score !== undefined && (
+                              <span>
+                                Score: {sub.ai_score} / {sub.ai_max_score ?? 10}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[var(--color-text-secondary)]">{sub.ai_evaluation}</div>
                         </div>
                       )}
 

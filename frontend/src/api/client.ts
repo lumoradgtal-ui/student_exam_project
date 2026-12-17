@@ -361,6 +361,16 @@ export const homeworkApi = {
   listSubmissions: (hwId: number) =>
     request<HomeworkSubmission[]>(`/api/homework/teacher/${hwId}/submissions`),
 
+  autoGradeHomework: (hwId: number, payload: { answerKeyText?: string; file?: File | null }) => {
+    const form = new FormData();
+    if (payload.answerKeyText) form.append("answer_key_text", payload.answerKeyText);
+    if (payload.file) form.append("file", payload.file);
+    return request<HomeworkSubmission[]>(`/api/homework/teacher/${hwId}/auto-grade`, {
+      method: "POST",
+      body: form,
+    });
+  },
+
   reviewSubmission: (
     subId: number,
     payload: {

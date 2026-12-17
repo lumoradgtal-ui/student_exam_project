@@ -146,6 +146,101 @@ def extract_questions_with_ai(raw_text: str) -> ExtractedExamPayload:
     else:
         raise AIExtractionError(f"Unsupported LLM_PROVIDER: {settings.LLM_PROVIDER}")
 
+
+HOMEWORK_GRADING_PROMPT = """You are an AI teaching assistant grading a student's homework submission against the teacher's reference answer key.
+Compare the student's submitted work (text + OCR from any uploaded photos/PDFs) with the teacher's answer key.
+
+Return ONLY valid JSON matching this schema:
+{
+  "score": number,
+  "max_score": number,
+  "verdict": "correct" | "partial" | "needs_correction",
+  "feedback": "clear, encouraging feedback for the student and summary for the teacher",
+  "pending_highlights": "specific mistakes or missing items if verdict is partial/needs_correction, otherwise null"
+}
+"""
+
+
+def evaluate_student_homework_with_ai(
+    homework_title: str,
+    questions_text: str,
+    answer_key_text: str,
+    student_submission_text: str,
+) -> dict:
+    """Evaluate a student's homework submission against the teacher's reference answer key."""
+    settings = get_settings()
+    provider = settings.LLM_PROVIDER.strip().lower()
+
+    prompt = (
+        f"Homework Title: {homework_title}\n"
+        f"Questions / Instructions:\n{questions_text}\n\n"
+        f"Teacher Reference Answer Key:\n{answer_key_text}\n\n"
+        f"Student Submitted Work:\n{student_submission_text or '[No readable text submitted]'}"
+    )
+
+    if provider == "gemini":
+        if not settings.GEMINI_API_KEY:
+            raise AIExtractionError("GEMINI_API_KEY is not configured.")
+        from google import genai
+        from google.genai import types
+
+        client = genai.Client(api_key=settings.GEMINI_API_KEY)
+        try:
+            response = client.models.generate_content(
+                model=settings.GEMINI_MODEL,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=HOMEWORK_GRADING_PROMPT,
+                    response_mime_type="application/json",
+                    temperature=0.1,
+                ),
+            )
+            raw_response = response.text or ""
+        except Exception as exc:
+            raise AIExtractionError(f"AI grading failed: {exc}") from exc
+    elif provider in {"openai", "openai_compatible"}:
+        if not settings.OPENAI_API_KEY:
+            raise AIExtractionError("OPENAI_API_KEY is not configured.")
+        from openai import OpenAI
+
+        kwargs = {"api_key": settings.OPENAI_API_KEY}
+        if settings.OPENAI_BASE_URL:
+            kwargs["base_url"] = settings.OPENAI_BASE_URL
+        client = OpenAI(**kwargs)
+        try:
+            response = client.chat.completions.create(
+                model=settings.OPENAI_MODEL,
+                temperature=0.1,
+                response_format={"type": "json_object"},
+                messages=[
+                    {"role": "system", "content": HOMEWORK_GRADING_PROMPT},
+                    {"role": "user", "content": prompt},
+                ],
+            )
+            raw_response = response.choices[0].message.content or ""
+        except Exception as exc:
+            raise AIExtractionError(f"AI grading failed: {exc}") from exc
+    else:
+        raise AIExtractionError(f"Unsupported LLM_PROVIDER: {settings.LLM_PROVIDER}")
+
+    cleaned = _strip_markdown_fences(raw_response)
+    try:
+        data = json.loads(cleaned)
+    except json.JSONDecodeError as exc:
+        raise AIExtractionError(f"AI grading returned invalid JSON: {exc}") from exc
+
+    verdict = str(data.get("verdict", "partial")).strip().lower()
+    if verdict not in {"correct", "partial", "needs_correction"}:
+        verdict = "partial"
+
+    return {
+        "score": float(data.get("score", 0)),
+        "max_score": float(data.get("max_score", 10) or 10),
+        "verdict": verdict,
+        "feedback": str(data.get("feedback", "Evaluated by AI.")).strip(),
+        "pending_highlights": data.get("pending_highlights"),
+    }
+
     cleaned_json = _strip_markdown_fences(raw_response)
     try:
         parsed = json.loads(cleaned_json)
@@ -252,6 +347,101 @@ def extract_textbook_chapters_with_ai(raw_text: str) -> ExtractedTextbookPayload
     else:
         raise AIExtractionError(f"Unsupported LLM_PROVIDER: {settings.LLM_PROVIDER}")
 
+
+HOMEWORK_GRADING_PROMPT = """You are an AI teaching assistant grading a student's homework submission against the teacher's reference answer key.
+Compare the student's submitted work (text + OCR from any uploaded photos/PDFs) with the teacher's answer key.
+
+Return ONLY valid JSON matching this schema:
+{
+  "score": number,
+  "max_score": number,
+  "verdict": "correct" | "partial" | "needs_correction",
+  "feedback": "clear, encouraging feedback for the student and summary for the teacher",
+  "pending_highlights": "specific mistakes or missing items if verdict is partial/needs_correction, otherwise null"
+}
+"""
+
+
+def evaluate_student_homework_with_ai(
+    homework_title: str,
+    questions_text: str,
+    answer_key_text: str,
+    student_submission_text: str,
+) -> dict:
+    """Evaluate a student's homework submission against the teacher's reference answer key."""
+    settings = get_settings()
+    provider = settings.LLM_PROVIDER.strip().lower()
+
+    prompt = (
+        f"Homework Title: {homework_title}\n"
+        f"Questions / Instructions:\n{questions_text}\n\n"
+        f"Teacher Reference Answer Key:\n{answer_key_text}\n\n"
+        f"Student Submitted Work:\n{student_submission_text or '[No readable text submitted]'}"
+    )
+
+    if provider == "gemini":
+        if not settings.GEMINI_API_KEY:
+            raise AIExtractionError("GEMINI_API_KEY is not configured.")
+        from google import genai
+        from google.genai import types
+
+        client = genai.Client(api_key=settings.GEMINI_API_KEY)
+        try:
+            response = client.models.generate_content(
+                model=settings.GEMINI_MODEL,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=HOMEWORK_GRADING_PROMPT,
+                    response_mime_type="application/json",
+                    temperature=0.1,
+                ),
+            )
+            raw_response = response.text or ""
+        except Exception as exc:
+            raise AIExtractionError(f"AI grading failed: {exc}") from exc
+    elif provider in {"openai", "openai_compatible"}:
+        if not settings.OPENAI_API_KEY:
+            raise AIExtractionError("OPENAI_API_KEY is not configured.")
+        from openai import OpenAI
+
+        kwargs = {"api_key": settings.OPENAI_API_KEY}
+        if settings.OPENAI_BASE_URL:
+            kwargs["base_url"] = settings.OPENAI_BASE_URL
+        client = OpenAI(**kwargs)
+        try:
+            response = client.chat.completions.create(
+                model=settings.OPENAI_MODEL,
+                temperature=0.1,
+                response_format={"type": "json_object"},
+                messages=[
+                    {"role": "system", "content": HOMEWORK_GRADING_PROMPT},
+                    {"role": "user", "content": prompt},
+                ],
+            )
+            raw_response = response.choices[0].message.content or ""
+        except Exception as exc:
+            raise AIExtractionError(f"AI grading failed: {exc}") from exc
+    else:
+        raise AIExtractionError(f"Unsupported LLM_PROVIDER: {settings.LLM_PROVIDER}")
+
+    cleaned = _strip_markdown_fences(raw_response)
+    try:
+        data = json.loads(cleaned)
+    except json.JSONDecodeError as exc:
+        raise AIExtractionError(f"AI grading returned invalid JSON: {exc}") from exc
+
+    verdict = str(data.get("verdict", "partial")).strip().lower()
+    if verdict not in {"correct", "partial", "needs_correction"}:
+        verdict = "partial"
+
+    return {
+        "score": float(data.get("score", 0)),
+        "max_score": float(data.get("max_score", 10) or 10),
+        "verdict": verdict,
+        "feedback": str(data.get("feedback", "Evaluated by AI.")).strip(),
+        "pending_highlights": data.get("pending_highlights"),
+    }
+
     cleaned_json = _strip_markdown_fences(raw_response)
     try:
         parsed = json.loads(cleaned_json)
@@ -351,3 +541,98 @@ def ask_ai_tutor(
             raise AIExtractionError(f"AI Tutor request failed: {exc}") from exc
 
     raise AIExtractionError(f"Unsupported LLM_PROVIDER: {settings.LLM_PROVIDER}")
+
+
+HOMEWORK_GRADING_PROMPT = """You are an AI teaching assistant grading a student's homework submission against the teacher's reference answer key.
+Compare the student's submitted work (text + OCR from any uploaded photos/PDFs) with the teacher's answer key.
+
+Return ONLY valid JSON matching this schema:
+{
+  "score": number,
+  "max_score": number,
+  "verdict": "correct" | "partial" | "needs_correction",
+  "feedback": "clear, encouraging feedback for the student and summary for the teacher",
+  "pending_highlights": "specific mistakes or missing items if verdict is partial/needs_correction, otherwise null"
+}
+"""
+
+
+def evaluate_student_homework_with_ai(
+    homework_title: str,
+    questions_text: str,
+    answer_key_text: str,
+    student_submission_text: str,
+) -> dict:
+    """Evaluate a student's homework submission against the teacher's reference answer key."""
+    settings = get_settings()
+    provider = settings.LLM_PROVIDER.strip().lower()
+
+    prompt = (
+        f"Homework Title: {homework_title}\n"
+        f"Questions / Instructions:\n{questions_text}\n\n"
+        f"Teacher Reference Answer Key:\n{answer_key_text}\n\n"
+        f"Student Submitted Work:\n{student_submission_text or '[No readable text submitted]'}"
+    )
+
+    if provider == "gemini":
+        if not settings.GEMINI_API_KEY:
+            raise AIExtractionError("GEMINI_API_KEY is not configured.")
+        from google import genai
+        from google.genai import types
+
+        client = genai.Client(api_key=settings.GEMINI_API_KEY)
+        try:
+            response = client.models.generate_content(
+                model=settings.GEMINI_MODEL,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=HOMEWORK_GRADING_PROMPT,
+                    response_mime_type="application/json",
+                    temperature=0.1,
+                ),
+            )
+            raw_response = response.text or ""
+        except Exception as exc:
+            raise AIExtractionError(f"AI grading failed: {exc}") from exc
+    elif provider in {"openai", "openai_compatible"}:
+        if not settings.OPENAI_API_KEY:
+            raise AIExtractionError("OPENAI_API_KEY is not configured.")
+        from openai import OpenAI
+
+        kwargs = {"api_key": settings.OPENAI_API_KEY}
+        if settings.OPENAI_BASE_URL:
+            kwargs["base_url"] = settings.OPENAI_BASE_URL
+        client = OpenAI(**kwargs)
+        try:
+            response = client.chat.completions.create(
+                model=settings.OPENAI_MODEL,
+                temperature=0.1,
+                response_format={"type": "json_object"},
+                messages=[
+                    {"role": "system", "content": HOMEWORK_GRADING_PROMPT},
+                    {"role": "user", "content": prompt},
+                ],
+            )
+            raw_response = response.choices[0].message.content or ""
+        except Exception as exc:
+            raise AIExtractionError(f"AI grading failed: {exc}") from exc
+    else:
+        raise AIExtractionError(f"Unsupported LLM_PROVIDER: {settings.LLM_PROVIDER}")
+
+    cleaned = _strip_markdown_fences(raw_response)
+    try:
+        data = json.loads(cleaned)
+    except json.JSONDecodeError as exc:
+        raise AIExtractionError(f"AI grading returned invalid JSON: {exc}") from exc
+
+    verdict = str(data.get("verdict", "partial")).strip().lower()
+    if verdict not in {"correct", "partial", "needs_correction"}:
+        verdict = "partial"
+
+    return {
+        "score": float(data.get("score", 0)),
+        "max_score": float(data.get("max_score", 10) or 10),
+        "verdict": verdict,
+        "feedback": str(data.get("feedback", "Evaluated by AI.")).strip(),
+        "pending_highlights": data.get("pending_highlights"),
+    }

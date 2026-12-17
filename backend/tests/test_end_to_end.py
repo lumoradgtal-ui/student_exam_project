@@ -680,3 +680,51 @@ def test_student_ai_tutor_grounded_in_textbook_and_homework(test_env):
         assert len(res.json()["referenced_chapters"]) >= 1
         # Verify textbook context was passed to ask_ai_tutor
         assert "Joyful Mathematics" in mock_tutor.call_args.kwargs["textbook_context"]
+
+
+def test_teacher_batch_auto_grade_homework_with_answer_key(test_env):
+    client, _ = test_env
+
+    t1_token = _login(client, "/api/auth/teacher/login", "teacher1@school.edu", "teacher123")
+    s1_token = _login(client, "/api/auth/student/login", "STU-C1-01", "student123")
+    s2_token = _login(client, "/api/auth/student/login", "STU-C1-02", "student123")
+    t1_headers = {"Authorization": f"Bearer {t1_token}"}
+    s1_headers = {"Authorization": f"Bearer {s1_token}"}
+    s2_headers = {"Authorization": f"Bearer {s2_token}"}
+
+    # Assign homework to Class 1
+    hw_res = client.post(
+        "/api/homework/teacher",
+        headers=t1_headers,
+        json={
+            "title": "Counting 1 to 5",
+            "class_level": "Class 1",
+            "subject": "Mathematics",
+            "instructions": "Write 1 to 5",
+            "status": "assigned",
+        },
+    )
+    assert hw_res.status_code == 201
+    hw_id = hw_res.json()["id"]
+
+    # Both students submit
+    assert client.post(f"/api/homework/student/{hw_id}/submit", headers=s1_headers, json={"answer_text": "1, 2, 3, 4, 5"}).status_code == 200
+    assert client.post(f"/api/homework/student/{hw_id}/submit", headers=s2_headers, json={"answer_text": "1, 2"}).status_code == 200
+
+    def fake_grade(homework_title, questions_text, answer_key_text, student_submission_text):
+        if "5" in student_submission_text:
+            return {"score": 10.0, "max_score": 10.0, "verdict": "correct", "feedback": "All correct!", "pending_highlights": None}
+        return {"score": 4.0, "max_score": 10.0, "verdict": "needs_correction", "feedback": "Missing 3, 4, 5", "pending_highlights": "Add 3, 4, 5"}
+
+    with patch("app.routers.homework.evaluate_student_homework_with_ai", side_effect=fake_grade):
+        grade_res = client.post(
+            f"/api/homework/teacher/{hw_id}/auto-grade",
+            headers=t1_headers,
+            data={"answer_key_text": "1, 2, 3, 4, 5"},
+        )
+    assert grade_res.status_code == 200, grade_res.text
+    results = {r["student_code"]: r for r in grade_res.json()}
+    assert results["STU-C1-01"]["status"] == "completed"
+    assert results["STU-C1-01"]["ai_score"] == 10.0
+    assert results["STU-C1-02"]["status"] == "correction_required"
+    assert results["STU-C1-02"]["ai_score"] == 4.0
