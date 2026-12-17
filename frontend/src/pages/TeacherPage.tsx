@@ -1229,18 +1229,31 @@ export default function TeacherPage() {
                         {bk.chapters.map((c) => `Ch ${c.chapter_number}`).join(", ")}
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setFilterBookId(String(bk.id));
-                        setFilterClass(bk.class_level);
-                        setActiveTab("assign");
-                        void runSearch(String(bk.id));
-                      }}
-                      className="self-start px-3.5 py-1.5 rounded-[8px] bg-[var(--color-accent-purple)] text-[var(--color-bg-white)] text-[12px] font-medium"
-                    >
-                      Select Chapters &amp; Create Exam / Homework
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFilterBookId(String(bk.id));
+                          setFilterClass(bk.class_level);
+                          setActiveTab("assign");
+                          void runSearch(String(bk.id));
+                        }}
+                        className="px-3.5 py-1.5 rounded-[8px] bg-[var(--color-accent-purple)] text-[var(--color-bg-white)] text-[12px] font-medium"
+                      >
+                        Select Chapters &amp; Create Exam / Homework
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await syllabusApi.deleteBook(bk.id);
+                          await loadBooks();
+                          await runSearch();
+                        }}
+                        className="px-3 py-1.5 rounded-[8px] border border-[var(--color-accent-orange-dark)] text-[var(--color-accent-orange-dark)] text-[12px] font-medium"
+                      >
+                        Delete
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>

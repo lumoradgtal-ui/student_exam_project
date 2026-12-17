@@ -251,11 +251,13 @@ def search_syllabus(
 def delete_syllabus_book(
     book_id: int,
     db: Session = Depends(get_db),
-    _: User = Depends(require_admin),
+    staff: User = Depends(require_teacher),
 ):
     book = db.query(SyllabusBook).filter(SyllabusBook.id == book_id).first()
     if not book:
         raise HTTPException(status_code=404, detail="Syllabus book not found")
+    if staff.role == "teacher" and staff.class_level and book.class_level != staff.class_level:
+        raise HTTPException(status_code=403, detail="Cannot delete textbooks from another class")
     if book.original_file_path:
         get_storage_backend().delete_file(book.original_file_path)
     db.delete(book)

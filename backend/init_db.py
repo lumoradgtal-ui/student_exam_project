@@ -424,16 +424,32 @@ def seed_demo_syllabus_and_homework(db: Session) -> None:
     db.commit()
 
 
+def seed_default_folders(db: Session) -> None:
+    """Ensure default Aurax Media Library folders exist."""
+    if db.query(MediaFolder).count() > 0:
+        return
+    teacher = db.query(User).filter(User.role == "teacher").first()
+    if not teacher:
+        return
+    db.add_all(
+        [
+            MediaFolder(name="Class 1 Visuals", created_by=teacher.id),
+            MediaFolder(name="JEE Diagrams & Graphs", created_by=teacher.id),
+        ]
+    )
+    db.commit()
+
+
 def init_db() -> None:
     Base.metadata.create_all(bind=engine)
     db = SessionLocal()
     try:
         seed_default_users(db)
-        seed_demo_syllabus_and_homework(db)
+        seed_default_folders(db)
     finally:
         db.close()
 
 
 if __name__ == "__main__":
     init_db()
-    print("Database tables created and default accounts + Smart School 360 demos seeded.")
+    print("Database tables created and default accounts seeded.")
