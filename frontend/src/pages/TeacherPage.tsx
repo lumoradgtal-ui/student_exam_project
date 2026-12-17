@@ -631,7 +631,37 @@ export default function TeacherPage() {
         </div>
       </header>
 
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+        {/* Friendly Teacher Welcome & 3-Step Workflow Strip */}
+        <section className="bg-[var(--color-bg-white)] rounded-[16px] border border-[var(--color-surface-border)] shadow-[var(--shadow-md)] p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2 mb-1">
+              <span className="px-2.5 py-0.5 rounded-[50px] text-[12px] font-medium bg-[var(--color-surface-lavender)] text-[var(--color-text-primary)]">
+                {user.class_level || "All Classes"}
+              </span>
+              <span className="text-[12px] text-[var(--color-text-muted)]">
+                1. Pick Chapter &rarr; 2. Customize &amp; Select Students &rarr; 3. Assign Homework or Publish Exam
+              </span>
+            </div>
+            <h1 className="text-[20px] leading-[28px] font-semibold text-[var(--color-text-primary)]">
+              Welcome, {user.name.split("(")[0].trim()}
+            </h1>
+          </div>
+          <div className="grid grid-cols-3 gap-2.5 shrink-0">
+            <div className="px-3.5 py-2 rounded-[8px] bg-[var(--color-surface-blue)] text-center">
+              <div className="text-[16px] font-semibold text-[var(--color-text-primary)]">{books.length}</div>
+              <div className="text-[11px] text-[var(--color-text-secondary)]">Textbooks</div>
+            </div>
+            <div className="px-3.5 py-2 rounded-[8px] bg-[var(--color-bg-cream)] text-center">
+              <div className="text-[16px] font-semibold text-[var(--color-text-primary)]">{homeworks.length}</div>
+              <div className="text-[11px] text-[var(--color-text-secondary)]">Assigned</div>
+            </div>
+            <div className="px-3.5 py-2 rounded-[8px] bg-[var(--color-bg-mint)] text-center">
+              <div className="text-[16px] font-semibold text-[var(--color-text-primary)]">{classStudents.length}</div>
+              <div className="text-[11px] text-[var(--color-text-secondary)]">Students</div>
+            </div>
+          </div>
+        </section>
         {bannerError && (
           <div className="p-4 rounded-[8px] bg-[var(--color-surface-pink)] border border-[var(--color-accent-orange-dark)] text-[14px] flex justify-between">
             <span>{bannerError}</span>
@@ -734,10 +764,16 @@ export default function TeacherPage() {
                 </div>
               ) : (
                 <div className="space-y-4">
-                  {searchHits.map((hit) => (
+                  {searchHits.map((hit) => {
+                    const isSelectedChapter = selectedChapter?.chapter_id === hit.chapter_id;
+                    return (
                     <div
                       key={hit.chapter_id}
-                      className="bg-[var(--color-bg-white)] rounded-[16px] border border-[var(--color-surface-border)] shadow-[var(--shadow-sm)] p-5 space-y-3"
+                      className={`bg-[var(--color-bg-white)] rounded-[16px] border shadow-[var(--shadow-md)] p-5 space-y-3 ${
+                        isSelectedChapter
+                          ? "border-[var(--color-accent-purple)] border-l-4"
+                          : "border-[var(--color-surface-border)] hover:border-[var(--color-accent-violet)]"
+                      }`}
                     >
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div>
@@ -816,18 +852,22 @@ export default function TeacherPage() {
                         )}
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
 
-            {/* Right col: Homework Draft & Aurax Attachments */}
+            {/* Right col: Compact Fold-Friendly Builder */}
             <div className="space-y-4">
-              <div className="bg-[var(--color-bg-white)] rounded-[16px] border border-[var(--color-surface-border)] shadow-[var(--shadow-md)] p-5 space-y-4 sticky top-20">
+              <div className="bg-[var(--color-bg-white)] rounded-[16px] border border-[var(--color-surface-border)] shadow-[var(--shadow-md)] p-4 space-y-3 sticky top-20">
                 <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-[18px] font-semibold text-[var(--color-text-primary)]">
+                  <h2 className="text-[16px] font-semibold text-[var(--color-text-primary)]">
                     {builderMode === "exam" ? "Exam Builder" : "Homework Builder"}
                   </h2>
+                  <span className="px-2 py-0.5 rounded-[50px] bg-[var(--color-bg-peach)] text-[11px] font-medium text-[var(--color-text-primary)]">
+                    {selectedQuestions.length} Qs
+                  </span>
                 </div>
                 <div className="grid grid-cols-2 gap-1.5 p-1 rounded-[8px] bg-[var(--color-bg-muted)] text-[12px] font-medium">
                   <button
@@ -861,32 +901,36 @@ export default function TeacherPage() {
                     type="text"
                     value={hwTitle}
                     onChange={(e) => setHwTitle(e.target.value)}
-                    placeholder="e.g. Chapter 8 Practice"
-                    className="w-full px-3 py-2 rounded-[8px] border border-[var(--color-surface-border)] text-[14px]"
+                    placeholder="e.g. Chapter 3 Practice"
+                    className="w-full px-3 py-1.5 rounded-[8px] border border-[var(--color-surface-border)] text-[13px]"
                   />
                 </div>
-                <div>
-                  <label className="block text-[12px] font-medium text-[var(--color-text-secondary)] mb-1">
-                    Teacher Notes / Instructions
-                  </label>
-                  <textarea
-                    rows={3}
-                    value={hwInstructions}
-                    onChange={(e) => setHwInstructions(e.target.value)}
-                    placeholder="Add instructions for students..."
-                    className="w-full px-3 py-2 rounded-[8px] border border-[var(--color-surface-border)] text-[14px]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[12px] font-medium text-[var(--color-text-secondary)] mb-1">
-                    Submission Deadline
-                  </label>
-                  <input
-                    type="datetime-local"
-                    value={hwDeadline}
-                    onChange={(e) => setHwDeadline(e.target.value)}
-                    className="w-full px-3 py-2 rounded-[8px] border border-[var(--color-surface-border)] text-[14px]"
-                  />
+                <div className="grid grid-cols-1 gap-2">
+                  <div>
+                    <label className="block text-[12px] font-medium text-[var(--color-text-secondary)] mb-1">
+                      Notes / Instructions
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={hwInstructions}
+                      onChange={(e) => setHwInstructions(e.target.value)}
+                      placeholder="Add instructions for students..."
+                      className="w-full px-3 py-1.5 rounded-[8px] border border-[var(--color-surface-border)] text-[13px]"
+                    />
+                  </div>
+                  {builderMode === "homework" && (
+                    <div>
+                      <label className="block text-[12px] font-medium text-[var(--color-text-secondary)] mb-1">
+                        Submission Deadline
+                      </label>
+                      <input
+                        type="datetime-local"
+                        value={hwDeadline}
+                        onChange={(e) => setHwDeadline(e.target.value)}
+                        className="w-full px-3 py-1.5 rounded-[8px] border border-[var(--color-surface-border)] text-[13px]"
+                      />
+                    </div>
+                  )}
                 </div>
 
                 {/* Selected Questions Count + Add Custom Question */}
