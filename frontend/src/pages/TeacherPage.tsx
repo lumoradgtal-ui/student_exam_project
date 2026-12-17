@@ -1335,6 +1335,42 @@ export default function TeacherPage() {
                     </div>
                   </div>
 
+                  {/* Assigned Questions & Instructions Reference */}
+                  <div className="p-4 rounded-[12px] bg-[var(--color-bg-subtle)] border border-[var(--color-surface-border)] space-y-2">
+                    <div className="text-[13px] font-semibold text-[var(--color-text-primary)]">
+                      Assigned Questions &amp; Instructions
+                    </div>
+                    {selectedHomework.instructions && (
+                      <p className="text-[12px] text-[var(--color-text-secondary)]">
+                        {selectedHomework.instructions}
+                      </p>
+                    )}
+                    {selectedHomework.selected_questions && selectedHomework.selected_questions.length > 0 ? (
+                      <div className="space-y-1.5 pt-1">
+                        {selectedHomework.selected_questions.map((q, qIdx) => (
+                          <div
+                            key={qIdx}
+                            className="p-2.5 rounded-[8px] bg-[var(--color-bg-white)] border border-[var(--color-surface-border)] text-[12px]"
+                          >
+                            <span className="font-semibold text-[var(--color-text-primary)]">
+                              Q{q.question_number ?? qIdx + 1}.
+                            </span>{" "}
+                            <span className="text-[var(--color-text-primary)]">{q.question_text}</span>
+                            {q.options && q.options.length > 0 && (
+                              <span className="block text-[11px] text-[var(--color-text-muted)] mt-0.5">
+                                Options: {q.options.join(" | ")}
+                              </span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="text-[12px] text-[var(--color-text-muted)] italic">
+                        Chapter-level assignment (no individual questions selected).
+                      </div>
+                    )}
+                  </div>
+
                   {/* AI Batch Auto-Check Box */}
                   <form
                     onSubmit={handleAutoGradeAll}
