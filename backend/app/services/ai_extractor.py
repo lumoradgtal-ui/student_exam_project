@@ -478,7 +478,7 @@ def ask_ai_tutor(
         f"{tone_note} "
         "Base your explanations on the uploaded textbook chapters and homework context provided below. "
         "Help the student understand concepts, solve homework step-by-step, and address any teacher correction notes. "
-        "Keep answers concise and easy to read (or listen to via voice).\n\n"
+        "Reply in 2 to 4 short, clear, plain-text sentences. Do NOT use emojis, markdown asterisks, or bullet symbols so it sounds natural when spoken aloud.\n\n"
         f"=== UPLOADED TEXTBOOK CONTENT ({class_level}) ===\n{textbook_context or 'No textbook uploaded yet.'}\n\n"
         f"=== CURRENT HOMEWORK & FEEDBACK ===\n{homework_context or 'General study query.'}"
     )
@@ -499,22 +499,30 @@ def ask_ai_tutor(
     if provider == "gemini":
         if not settings.GEMINI_API_KEY:
             raise AIExtractionError("GEMINI_API_KEY is not configured.")
+        import time
         from google import genai
         from google.genai import types
 
         client = genai.Client(api_key=settings.GEMINI_API_KEY)
-        try:
-            response = client.models.generate_content(
-                model=settings.GEMINI_MODEL,
-                contents=full_prompt,
-                config=types.GenerateContentConfig(
-                    system_instruction=system_prompt,
-                    temperature=0.4,
-                ),
-            )
-            return (response.text or "").strip() or "I am here to help! Could you please repeat your question?"
-        except Exception as exc:
-            raise AIExtractionError(f"AI Tutor request failed: {exc}") from exc
+        candidate_models = [settings.GEMINI_MODEL, "gemini-2.5-flash-lite", "gemini-2.0-flash"]
+        last_exc: Exception | None = None
+        for idx, mdl in enumerate(dict.fromkeys(candidate_models)):
+            try:
+                response = client.models.generate_content(
+                    model=mdl,
+                    contents=full_prompt,
+                    config=types.GenerateContentConfig(
+                        system_instruction=system_prompt,
+                        temperature=0.4,
+                    ),
+                )
+                return (response.text or "").strip() or "I am here to help! Could you please repeat your question?"
+            except Exception as exc:
+                last_exc = exc
+                if idx < len(candidate_models) - 1:
+                    time.sleep(0.8)
+                    continue
+        raise AIExtractionError(f"AI Tutor is temporarily busy. Please try again in a moment. ({last_exc})") from last_exc
 
     if provider in {"openai", "openai_compatible"}:
         if not settings.OPENAI_API_KEY:

@@ -81,7 +81,14 @@ export default function StudentAiTutor({
   const speakText = (text: string) => {
     if (!voiceEnabled || !("speechSynthesis" in window)) return;
     window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
+    // Strip markdown and emojis so voice synthesis reads cleanly
+    const clean = text
+      .replace(/[*_`#>]/g, " ")
+      .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!clean) return;
+    const utterance = new SpeechSynthesisUtterance(clean);
     utterance.rate = 0.95;
     utterance.onstart = () => setSpeaking(true);
     utterance.onend = () => setSpeaking(false);
