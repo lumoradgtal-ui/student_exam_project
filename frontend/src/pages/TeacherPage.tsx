@@ -119,9 +119,10 @@ export default function TeacherPage() {
     }
   };
 
-  const loadBooks = async () => {
+  const loadBooks = async (cls?: string) => {
     try {
-      const list = await syllabusApi.listBooks();
+      const targetClass = cls ?? (user?.class_level || undefined);
+      const list = await syllabusApi.listBooks(targetClass);
       setBooks(list);
     } catch {
       // ignore
@@ -168,7 +169,7 @@ export default function TeacherPage() {
         .search({ class_level: defaultCls || undefined })
         .then(setSearchHits)
         .catch(() => {});
-      void loadBooks();
+      void loadBooks(defaultCls || undefined);
       void loadLibrary();
       void loadTeacherHomeworks();
       void loadClassStudents(defaultCls || "Class 1");
@@ -629,11 +630,12 @@ export default function TeacherPage() {
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                   <select
                     value={filterClass}
+                    disabled={Boolean(user.class_level)}
                     onChange={(e) => {
                       setFilterClass(e.target.value);
                       if (e.target.value) void loadClassStudents(e.target.value);
                     }}
-                    className="px-3 py-2 rounded-[8px] border border-[var(--color-surface-border)] bg-[var(--color-bg-white)] text-[14px]"
+                    className="px-3 py-2 rounded-[8px] border border-[var(--color-surface-border)] bg-[var(--color-bg-white)] text-[14px] disabled:opacity-75"
                   >
                     <option value="">All Classes</option>
                     {Array.from({ length: 10 }, (_, i) => `Class ${i + 1}`).map((c) => (
@@ -1036,8 +1038,9 @@ export default function TeacherPage() {
                 />
                 <select
                   value={tbClass}
+                  disabled={Boolean(user.class_level)}
                   onChange={(e) => setTbClass(e.target.value)}
-                  className="px-3.5 py-2 rounded-[8px] border border-[var(--color-surface-border)] bg-[var(--color-bg-white)] text-[14px]"
+                  className="px-3.5 py-2 rounded-[8px] border border-[var(--color-surface-border)] bg-[var(--color-bg-white)] text-[14px] disabled:opacity-75"
                 >
                   {Array.from({ length: 10 }, (_, i) => `Class ${i + 1}`).map((c) => (
                     <option key={c} value={c}>

@@ -51,9 +51,14 @@ async def upload_and_digitise_syllabus(
     stored_path = storage.save_file(content, file.filename)
     file_path = storage.get_file_path(stored_path)
 
+    effective_class = (
+        staff.class_level
+        if staff.role == "teacher" and staff.class_level
+        else class_level.strip()
+    )
     book = SyllabusBook(
         title=title.strip(),
-        class_level=class_level.strip(),
+        class_level=effective_class,
         subject=subject.strip(),
         source_type=source_type.strip().lower(),
         original_filename=file.filename,
@@ -155,13 +160,18 @@ def list_syllabus_books(
     class_level: Optional[str] = None,
     subject: Optional[str] = None,
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
     query = db.query(SyllabusBook).options(
         joinedload(SyllabusBook.chapters).joinedload(SyllabusChapter.questions)
     )
-    if class_level:
-        query = query.filter(SyllabusBook.class_level == class_level)
+    effective_class = (
+        current_user.class_level
+        if current_user.role == "teacher" and current_user.class_level
+        else class_level
+    )
+    if effective_class:
+        query = query.filter(SyllabusBook.class_level == effective_class)
     if subject:
         query = query.filter(SyllabusBook.subject.ilike(f"%{subject}%"))
     books = query.order_by(SyllabusBook.created_at.desc()).all()
@@ -176,7 +186,7 @@ def search_syllabus(
     chapter_number: Optional[int] = None,
     q: Optional[str] = None,
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
     """Search digitised syllabus by textbook, class, subject, chapter number, or keyword."""
     query = (
@@ -187,8 +197,13 @@ def search_syllabus(
 
     if book_id is not None:
         query = query.filter(SyllabusBook.id == book_id)
-    if class_level:
-        query = query.filter(SyllabusBook.class_level == class_level)
+    effective_class = (
+        current_user.class_level
+        if current_user.role == "teacher" and current_user.class_level
+        else class_level
+    )
+    if effective_class:
+        query = query.filter(SyllabusBook.class_level == effective_class)
     if subject:
         query = query.filter(SyllabusBook.subject.ilike(f"%{subject.strip()}%"))
     if chapter_number is not None:
