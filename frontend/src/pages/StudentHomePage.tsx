@@ -51,6 +51,7 @@ export default function StudentHomePage() {
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [showNotifs, setShowNotifs] = useState(false);
   const [activeHomework, setActiveHomework] = useState<Homework | null>(null);
+  const [hwQuestionAnswers, setHwQuestionAnswers] = useState<Record<number, string>>({});
   const [answerText, setAnswerText] = useState("");
   const [uploadedFiles, setUploadedFiles] = useState<
     Array<{ title: string; file_path: string; mime_type?: string | null }>
@@ -147,7 +148,18 @@ export default function StudentHomePage() {
   const openHomeworkWorkspace = (hw: Homework) => {
     const existing = submissionByHwId[hw.id];
     setActiveHomework(hw);
-    setAnswerText(existing?.answer_text || "");
+    const savedText = existing?.answer_text || "";
+    const parsedMap: Record<number, string> = {};
+    if (savedText && hw.selected_questions && hw.selected_questions.length > 0) {
+      for (const line of savedText.split("\n")) {
+        const match = line.match(/^Q(\d+):\s*(.+)$/);
+        if (match) {
+          parsedMap[Number(match[1]) - 1] = match[2].trim();
+        }
+      }
+    }
+    setHwQuestionAnswers(parsedMap);
+    setAnswerText(Object.keys(parsedMap).length > 0 ? "" : savedText);
     setUploadedFiles(existing?.uploaded_files || []);
     setHwMessage(null);
   };
@@ -174,12 +186,24 @@ export default function StudentHomePage() {
     setSubmittingHw(true);
     setHwMessage(null);
     try {
+      const qs = activeHomework.selected_questions || [];
+      const structuredLines = qs
+        .map((q, idx) => {
+          const val = (hwQuestionAnswers[idx] || "").trim();
+          return val ? `Q${q.question_number ?? idx + 1}: ${val}` : "";
+        })
+        .filter(Boolean);
+      const combinedParts = [...structuredLines];
+      if (answerText.trim()) combinedParts.push(answerText.trim());
+      const finalAnswerText = combinedParts.join("\n");
+
       await homeworkApi.submitHomework(activeHomework.id, {
-        answer_text: answerText.trim() || undefined,
+        answer_text: finalAnswerText || undefined,
         uploaded_files: uploadedFiles,
       });
       await loadStudentData();
       setActiveHomework(null);
+      setHwQuestionAnswers({});
       setHwMessage("Homework submitted to your teacher!");
     } catch (err) {
       setHwMessage(err instanceof Error ? err.message : "Submission failed");
@@ -765,30 +789,111 @@ export default function StudentHomePage() {
             )}
 
             {activeHomework.selected_questions && activeHomework.selected_questions.length > 0 && (
-              <div className="space-y-3">
-                <h3 className="text-[15px] font-semibold">Questions</h3>
-                {activeHomework.selected_questions.map((q, idx) => (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-3">
+                  <h3 className="text-[16px] font-semibold text-[var(--color-text-primary)]">
+                    Interactive Questions
+                  </h3>
+                  <span className="px-3 py-1 rounded-[50px] bg-[var(--color-bg-mint)] text-[12px] font-medium text-[var(--color-text-primary)]">
+                    {
+                      activeHomework.selected_questions.filter(
+                        (_, i) => (hwQuestionAnswers[i] || "").trim().length > 0
+                      ).length
+                    }{" "}
+                    / {activeHomework.selected_questions.length} Answered
+                  </span>
+                </div>
+                <div className="h-1.5 rounded-[50px] bg-[var(--color-bg-muted)] overflow-hidden">
                   <div
-                    key={idx}
-                    className="p-4 rounded-[8px] bg-[var(--color-bg-subtle)] border border-[var(--color-surface-border)] text-[14px]"
-                  >
-                    <div className="font-medium">
-                      {idx + 1}. {q.question_text}
-                    </div>
-                    {q.options && q.options.length > 0 && (
-                      <div className="mt-2 flex flex-wrap gap-2 text-[12px]">
-                        {q.options.map((opt, oIdx) => (
-                          <span
-                            key={oIdx}
-                            className="px-2.5 py-1 rounded-[6px] bg-[var(--color-bg-white)] border border-[var(--color-surface-border)]"
-                          >
-                            {opt}
+                    className="h-1.5 bg-[var(--color-accent-purple)] transition-all duration-300"
+                    style={{
+                      width: `${
+                        (activeHomework.selected_questions.filter(
+                          (_, i) => (hwQuestionAnswers[i] || "").trim().length > 0
+                        ).length /
+                          activeHomework.selected_questions.length) *
+                        100
+                      }%`,
+                    }}
+                  />
+                </div>
+
+                {activeHomework.selected_questions.map((q, idx) => {
+                  const selectedVal = hwQuestionAnswers[idx] || "";
+                  const hasOptions = Array.isArray(q.options) && q.options.length > 0;
+                  const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+
+                  return (
+                    <div
+                      key={idx}
+                      className={`p-4 rounded-[16px] border transition-all ${
+                        selectedVal
+                          ? "border-[var(--color-accent-purple)] bg-[var(--color-bg-white)] shadow-[var(--shadow-sm)]"
+                          : "border-[var(--color-surface-border)] bg-[var(--color-bg-subtle)]"
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2 mb-3">
+                        <div className="text-[15px] font-semibold text-[var(--color-text-primary)]">
+                          <span className="inline-flex items-center justify-center px-2 py-0.5 mr-2 rounded-[4px] bg-[var(--color-surface-blue)] text-[12px]">
+                            Q{q.question_number ?? idx + 1}
                           </span>
-                        ))}
+                          {q.question_text}
+                        </div>
+                        {q.marks && (
+                          <span className="text-[12px] text-[var(--color-text-muted)] shrink-0">
+                            {q.marks} {q.marks === 1 ? "Mark" : "Marks"}
+                          </span>
+                        )}
                       </div>
-                    )}
-                  </div>
-                ))}
+
+                      {hasOptions ? (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          {q.options!.map((opt, oIdx) => {
+                            const isSelected = selectedVal === opt;
+                            return (
+                              <button
+                                key={oIdx}
+                                type="button"
+                                onClick={() =>
+                                  setHwQuestionAnswers((prev) => ({ ...prev, [idx]: opt }))
+                                }
+                                className={`flex items-center gap-2.5 p-3 rounded-[8px] border text-left text-[14px] transition-all ${
+                                  isSelected
+                                    ? "border-[var(--color-accent-purple)] bg-[var(--color-surface-lavender)] text-[var(--color-text-primary)] font-medium shadow-[var(--shadow-sm)]"
+                                    : "border-[var(--color-surface-border)] bg-[var(--color-bg-white)] text-[var(--color-text-secondary)] hover:border-[var(--color-accent-violet)] hover:bg-[var(--color-bg-peach)]"
+                                }`}
+                              >
+                                <span
+                                  className={`w-6 h-6 rounded-[6px] flex items-center justify-center text-[12px] font-semibold shrink-0 border ${
+                                    isSelected
+                                      ? "bg-[var(--color-accent-purple)] text-[var(--color-bg-white)] border-[var(--color-accent-purple)]"
+                                      : "bg-[var(--color-bg-subtle)] text-[var(--color-text-secondary)] border-[var(--color-surface-border)]"
+                                  }`}
+                                >
+                                  {letters[oIdx] || oIdx + 1}
+                                </span>
+                                <span className="flex-1">{opt}</span>
+                                {isSelected && (
+                                  <CheckCircle2 className="w-4 h-4 text-[var(--color-accent-purple)] shrink-0" />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <input
+                          type="text"
+                          value={selectedVal}
+                          onChange={(e) =>
+                            setHwQuestionAnswers((prev) => ({ ...prev, [idx]: e.target.value }))
+                          }
+                          placeholder="Type your answer for this question..."
+                          className="w-full px-3.5 py-2 rounded-[8px] border border-[var(--color-surface-border)] bg-[var(--color-bg-white)] text-[14px]"
+                        />
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
 
@@ -867,7 +972,12 @@ export default function StudentHomePage() {
 
               <button
                 type="submit"
-                disabled={submittingHw || (!answerText.trim() && uploadedFiles.length === 0)}
+                disabled={
+                  submittingHw ||
+                  (!answerText.trim() &&
+                    uploadedFiles.length === 0 &&
+                    Object.values(hwQuestionAnswers).every((v) => !v.trim()))
+                }
                 className="inline-flex items-center gap-2 py-3 px-6 rounded-[8px] bg-[var(--color-accent-orange)] hover:bg-[var(--color-accent-orange-dark)] disabled:opacity-50 text-[var(--color-bg-white)] text-[16px] font-medium"
               >
                 <Send className="w-4 h-4" />
