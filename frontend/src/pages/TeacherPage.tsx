@@ -71,6 +71,7 @@ export default function TeacherPage() {
 
   // Homework / Exam builder state
   const [builderMode, setBuilderMode] = useState<"homework" | "exam">("homework");
+  const [customQuestionText, setCustomQuestionText] = useState("");
   const [selectedChapter, setSelectedChapter] = useState<SyllabusSearchHit | null>(null);
   const [selectedQuestions, setSelectedQuestions] = useState<SyllabusQuestion[]>([]);
   const [hwTitle, setHwTitle] = useState("");
@@ -206,6 +207,36 @@ export default function TeacherPage() {
     } else {
       setSelectedQuestions((prev) => [...prev, q]);
     }
+  };
+
+  const selectWholeChapter = (hit: SyllabusSearchHit) => {
+    setSelectedChapter(hit);
+    setSelectedQuestions(hit.questions);
+    void loadClassStudents(hit.class_level);
+    setHwTitle(`${hit.subject}: Chapter ${hit.chapter_number} - ${hit.chapter_title}`);
+    if (!hwInstructions.trim() && hit.content_summary) {
+      setHwInstructions(`Complete exercises from Chapter ${hit.chapter_number}: ${hit.content_summary}`);
+    }
+  };
+
+  const addCustomQuestionToBuilder = () => {
+    const text = customQuestionText.trim();
+    if (!text) return;
+    const nextNum = selectedQuestions.length + 1;
+    setSelectedQuestions((prev) => [
+      ...prev,
+      {
+        id: -Date.now(),
+        chapter_id: selectedChapter?.chapter_id ?? 0,
+        question_number: nextNum,
+        question_type: "short_answer",
+        question_text: text,
+        options: null,
+        marks: 1,
+        page_reference: null,
+      },
+    ]);
+    setCustomQuestionText("");
   };
 
   const handleDirectPhotoUpload = async (file: File | null) => {
@@ -708,7 +739,7 @@ export default function TeacherPage() {
                       key={hit.chapter_id}
                       className="bg-[var(--color-bg-white)] rounded-[16px] border border-[var(--color-surface-border)] shadow-[var(--shadow-sm)] p-5 space-y-3"
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
                         <div>
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="px-2.5 py-0.5 rounded-[50px] text-[12px] font-medium bg-[var(--color-surface-blue)] text-[var(--color-text-primary)]">
@@ -725,6 +756,19 @@ export default function TeacherPage() {
                             Chapter {hit.chapter_number}: {hit.chapter_title}
                           </h3>
                         </div>
+                        <button
+                          type="button"
+                          onClick={() => selectWholeChapter(hit)}
+                          className={`px-3 py-1.5 rounded-[8px] text-[12px] font-medium shrink-0 ${
+                            selectedChapter?.chapter_id === hit.chapter_id
+                              ? "bg-[var(--color-bg-mint)] text-[var(--color-text-primary)] border border-[var(--color-surface-border)]"
+                              : "bg-[var(--color-accent-purple)] hover:bg-[var(--color-accent-indigo)] text-[var(--color-bg-white)]"
+                          }`}
+                        >
+                          {selectedChapter?.chapter_id === hit.chapter_id
+                            ? "Selected ✓"
+                            : "Select Chapter"}
+                        </button>
                       </div>
                       {hit.content_summary && (
                         <p className="text-[12px] text-[var(--color-text-secondary)]">
@@ -733,7 +777,12 @@ export default function TeacherPage() {
                       )}
 
                       <div className="space-y-2 pt-2 border-t border-[var(--color-bg-muted)]">
-                        {hit.questions.map((q) => {
+                        {hit.questions.length === 0 ? (
+                          <div className="text-[12px] text-[var(--color-text-muted)] italic">
+                            No exercise questions extracted for this chapter. Click &quot;Select Chapter&quot; above to assign this chapter&apos;s work or add custom questions in the Builder.
+                          </div>
+                        ) : (
+                          hit.questions.map((q) => {
                           const checked =
                             selectedChapter?.chapter_id === hit.chapter_id &&
                             selectedQuestions.some((sq) => sq.id === q.id);
@@ -763,7 +812,8 @@ export default function TeacherPage() {
                               </div>
                             </label>
                           );
-                        })}
+                        })
+                        )}
                       </div>
                     </div>
                   ))}
@@ -839,18 +889,42 @@ export default function TeacherPage() {
                   />
                 </div>
 
-                {/* Selected Questions Count */}
-                <div className="p-3 rounded-[8px] bg-[var(--color-bg-subtle)] border border-[var(--color-surface-border)] text-[12px]">
-                  <span className="font-semibold text-[var(--color-text-primary)]">
-                    {selectedQuestions.length}
-                  </span>{" "}
-                  syllabus question(s) selected
-                  {selectedChapter && (
-                    <span className="block text-[var(--color-text-muted)] mt-0.5">
-                      {selectedChapter.class_level} · {selectedChapter.subject} · Ch.{" "}
-                      {selectedChapter.chapter_number}
-                    </span>
-                  )}
+                {/* Selected Questions Count + Add Custom Question */}
+                <div className="p-3 rounded-[8px] bg-[var(--color-bg-subtle)] border border-[var(--color-surface-border)] text-[12px] space-y-2">
+                  <div>
+                    <span className="font-semibold text-[var(--color-text-primary)]">
+                      {selectedQuestions.length}
+                    </span>{" "}
+                    question(s) selected
+                    {selectedChapter && (
+                      <span className="block text-[var(--color-text-muted)] mt-0.5">
+                        {selectedChapter.class_level} · {selectedChapter.subject} · Ch.{" "}
+                        {selectedChapter.chapter_number}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={customQuestionText}
+                      onChange={(e) => setCustomQuestionText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          addCustomQuestionToBuilder();
+                        }
+                      }}
+                      placeholder="Add custom question..."
+                      className="flex-1 px-2.5 py-1.5 rounded-[6px] border border-[var(--color-surface-border)] bg-[var(--color-bg-white)] text-[12px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={addCustomQuestionToBuilder}
+                      className="px-2.5 py-1.5 rounded-[6px] bg-[var(--color-accent-purple)] text-[var(--color-bg-white)] text-[12px] font-medium shrink-0"
+                    >
+                      + Add
+                    </button>
+                  </div>
                 </div>
 
                 {/* Select Target Students */}
