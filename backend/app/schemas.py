@@ -424,6 +424,22 @@ class StudentHomeworkSubmitRequest(BaseModel):
     uploaded_files: Optional[List[Any]] = None
 
 
+class AiTutorMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=4000)
+
+
+class AiTutorRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=2000)
+    homework_id: Optional[int] = None
+    history: Optional[List[AiTutorMessage]] = None
+
+
+class AiTutorResponse(BaseModel):
+    reply: str
+    referenced_chapters: List[str] = Field(default_factory=list)
+
+
 class NotificationOut(BaseModel):
     id: int
     user_id: int

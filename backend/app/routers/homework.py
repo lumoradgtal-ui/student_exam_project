@@ -12,10 +12,13 @@ from app.models import (
     HomeworkSubmission,
     Notification,
     Question,
+    SyllabusBook,
     SyllabusChapter,
     User,
 )
 from app.schemas import (
+    AiTutorRequest,
+    AiTutorResponse,
     ExaminationAdminOut,
     HomeworkCreateRequest,
     HomeworkOut,
@@ -26,6 +29,7 @@ from app.schemas import (
     TeacherReviewRequest,
     UserOut,
 )
+from app.services.ai_extractor import AIExtractionError, ask_ai_tutor
 
 router = APIRouter(prefix="/api/homework", tags=["Homework"])
 
@@ -394,6 +398,82 @@ def submit_or_resubmit_homework(
         .first()
     )
     return _to_submission_out(refreshed)
+
+
+@router.post("/student/ai-tutor", response_model=AiTutorResponse)
+def student_ai_tutor(
+    payload: AiTutorRequest,
+    db: Session = Depends(get_db),
+    student: User = Depends(require_student),
+):
+    """AI Voice & Chat Teacher grounded in the student's class textbooks and homework/corrections."""
+    class_lvl = student.class_level or "Class 1"
+    books = (
+        db.query(SyllabusBook)
+        .options(joinedload(SyllabusBook.chapters).joinedload(SyllabusChapter.questions))
+        .filter(SyllabusBook.class_level == class_lvl)
+        .all()
+    )
+
+    referenced: list[str] = []
+    tb_parts: list[str] = []
+    for bk in books:
+        for ch in bk.chapters:
+            ref_label = f"{bk.title} - Ch {ch.chapter_number}: {ch.chapter_title}"
+            referenced.append(ref_label)
+            q_lines = "\n".join(
+                f"  Q{q.question_number}: {q.question_text}" for q in ch.questions[:10]
+            )
+            tb_parts.append(
+                f"[{ref_label}]\nSummary: {ch.content_summary or ''}\n{q_lines}"
+            )
+
+    textbook_context = "\n\n".join(tb_parts)[:14000]
+
+    hw_context = ""
+    if payload.homework_id is not None:
+        hw = (
+            db.query(Homework)
+            .options(joinedload(Homework.chapter))
+            .filter(Homework.id == payload.homework_id)
+            .first()
+        )
+        if hw:
+            sub = (
+                db.query(HomeworkSubmission)
+                .filter(
+                    HomeworkSubmission.homework_id == hw.id,
+                    HomeworkSubmission.student_id == student.id,
+                )
+                .first()
+            )
+            hw_q_lines = "\n".join(
+                f"- {q.get('question_text', '')}" for q in (hw.selected_questions or [])
+            )
+            hw_context = (
+                f"Homework: {hw.title} ({hw.subject})\n"
+                f"Instructions: {hw.instructions or 'None'}\n"
+                f"Questions:\n{hw_q_lines}\n"
+            )
+            if sub and (sub.teacher_feedback or sub.pending_highlights):
+                hw_context += (
+                    f"Teacher Correction Request: {sub.pending_highlights or ''}\n"
+                    f"Teacher Feedback: {sub.teacher_feedback or ''}\n"
+                )
+
+    try:
+        reply = ask_ai_tutor(
+            student_name=student.name,
+            class_level=class_lvl,
+            user_message=payload.message.strip(),
+            textbook_context=textbook_context,
+            homework_context=hw_context,
+            history=[m.model_dump() for m in (payload.history or [])],
+        )
+    except AIExtractionError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+
+    return AiTutorResponse(reply=reply, referenced_chapters=referenced[:8])
 
 
 # --- Notifications ---

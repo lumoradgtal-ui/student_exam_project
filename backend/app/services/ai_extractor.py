@@ -262,3 +262,92 @@ def extract_textbook_chapters_with_ai(raw_text: str) -> ExtractedTextbookPayload
     if not validated.chapters:
         raise AIExtractionError("AI could not identify any chapters in the uploaded textbook.")
     return validated
+
+
+def ask_ai_tutor(
+    student_name: str,
+    class_level: str,
+    user_message: str,
+    textbook_context: str,
+    homework_context: str = "",
+    history: Optional[list[dict[str, str]]] = None,
+) -> str:
+    """Answer student questions using uploaded textbook content and homework/correction context."""
+    settings = get_settings()
+    provider = settings.LLM_PROVIDER.strip().lower()
+
+    is_young = class_level.strip().lower() in {"class 1", "class 2", "class 3"}
+    tone_note = (
+        "Use very simple, warm, encouraging words and short sentences suitable for a young child."
+        if is_young
+        else "Explain clearly step-by-step like a supportive online school teacher."
+    )
+
+    system_prompt = (
+        f"You are an online AI Teacher helping {student_name} (Class: {class_level}). "
+        f"{tone_note} "
+        "Base your explanations on the uploaded textbook chapters and homework context provided below. "
+        "Help the student understand concepts, solve homework step-by-step, and address any teacher correction notes. "
+        "Keep answers concise and easy to read (or listen to via voice).\n\n"
+        f"=== UPLOADED TEXTBOOK CONTENT ({class_level}) ===\n{textbook_context or 'No textbook uploaded yet.'}\n\n"
+        f"=== CURRENT HOMEWORK & FEEDBACK ===\n{homework_context or 'General study query.'}"
+    )
+
+    history_lines = ""
+    if history:
+        recent = history[-6:]
+        history_lines = "\n".join(
+            f"{'Student' if m['role'] == 'user' else 'Teacher'}: {m['content']}" for m in recent
+        )
+
+    full_prompt = (
+        f"{history_lines}\nStudent: {user_message}\nTeacher:"
+        if history_lines
+        else f"Student: {user_message}\nTeacher:"
+    )
+
+    if provider == "gemini":
+        if not settings.GEMINI_API_KEY:
+            raise AIExtractionError("GEMINI_API_KEY is not configured.")
+        from google import genai
+        from google.genai import types
+
+        client = genai.Client(api_key=settings.GEMINI_API_KEY)
+        try:
+            response = client.models.generate_content(
+                model=settings.GEMINI_MODEL,
+                contents=full_prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=system_prompt,
+                    temperature=0.4,
+                ),
+            )
+            return (response.text or "").strip() or "I am here to help! Could you please repeat your question?"
+        except Exception as exc:
+            raise AIExtractionError(f"AI Tutor request failed: {exc}") from exc
+
+    if provider in {"openai", "openai_compatible"}:
+        if not settings.OPENAI_API_KEY:
+            raise AIExtractionError("OPENAI_API_KEY is not configured.")
+        from openai import OpenAI
+
+        kwargs = {"api_key": settings.OPENAI_API_KEY}
+        if settings.OPENAI_BASE_URL:
+            kwargs["base_url"] = settings.OPENAI_BASE_URL
+        client = OpenAI(**kwargs)
+        try:
+            messages = [{"role": "system", "content": system_prompt}]
+            if history:
+                for m in history[-6:]:
+                    messages.append({"role": m["role"], "content": m["content"]})
+            messages.append({"role": "user", "content": user_message})
+            response = client.chat.completions.create(
+                model=settings.OPENAI_MODEL,
+                temperature=0.4,
+                messages=messages,
+            )
+            return (response.choices[0].message.content or "").strip()
+        except Exception as exc:
+            raise AIExtractionError(f"AI Tutor request failed: {exc}") from exc
+
+    raise AIExtractionError(f"Unsupported LLM_PROVIDER: {settings.LLM_PROVIDER}")

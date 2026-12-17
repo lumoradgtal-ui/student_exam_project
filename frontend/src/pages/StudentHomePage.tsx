@@ -5,6 +5,7 @@ import {
   Award,
   Bell,
   BookOpen,
+  Bot,
   Calendar,
   Camera,
   CheckCircle2,
@@ -19,6 +20,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { authApi, getMediaFileUrl, homeworkApi, mediaApi, studentApi } from "../api/client";
+import StudentAiTutor from "../components/StudentAiTutor";
 import { useAuth } from "../context/AuthContext";
 import type {
   AppNotification,
@@ -56,6 +58,7 @@ export default function StudentHomePage() {
   const [uploadingFile, setUploadingFile] = useState(false);
   const [submittingHw, setSubmittingHw] = useState(false);
   const [hwMessage, setHwMessage] = useState<string | null>(null);
+  const [aiTutorOpen, setAiTutorOpen] = useState(false);
 
   // Examinations state
   const [exams, setExams] = useState<ExaminationStudent[]>([]);
@@ -735,13 +738,23 @@ export default function StudentHomePage() {
                   {activeHomework.chapter_title ? ` · ${activeHomework.chapter_title}` : ""}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setActiveHomework(null)}
-                className="px-3 py-1.5 rounded-[8px] border border-[var(--color-surface-border)] text-[14px]"
-              >
-                Back
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAiTutorOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-[var(--color-surface-lavender)] text-[var(--color-text-primary)] text-[13px] font-medium"
+                >
+                  <Bot className="w-4 h-4 text-[var(--color-accent-purple)]" />
+                  Ask AI Teacher
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveHomework(null)}
+                  className="px-3 py-1.5 rounded-[8px] border border-[var(--color-surface-border)] text-[14px]"
+                >
+                  Back
+                </button>
+              </div>
             </div>
 
             {activeHomework.chapter_summary && (
@@ -955,6 +968,14 @@ export default function StudentHomePage() {
           </>
         )}
       </main>
+
+      <StudentAiTutor
+        studentName={user.name}
+        classLevel={user.class_level}
+        activeHomework={activeHomework}
+        isOpen={aiTutorOpen}
+        onOpenChange={setAiTutorOpen}
+      />
     </div>
   );
 }

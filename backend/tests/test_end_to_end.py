@@ -661,3 +661,22 @@ def test_teacher_full_textbook_upload_and_exam_creation(test_env):
     # Student sees the published exam in their Examinations list
     stu_exams = client.get("/api/student/examinations", headers=s3_headers).json()
     assert any(e["title"] == "Class 3 Shapes Quiz" for e in stu_exams)
+
+
+def test_student_ai_tutor_grounded_in_textbook_and_homework(test_env):
+    client, _ = test_env
+
+    c1_token = _login(client, "/api/auth/student/login", "STU-C1-01", "student123")
+    c1_headers = {"Authorization": f"Bearer {c1_token}"}
+
+    with patch("app.routers.homework.ask_ai_tutor", return_value="Counting 1 to 9 is fun! Count 1, 2, 3...") as mock_tutor:
+        res = client.post(
+            "/api/homework/student/ai-tutor",
+            headers=c1_headers,
+            json={"message": "Can you explain Chapter 8 numbers?"},
+        )
+        assert res.status_code == 200, res.text
+        assert "Counting" in res.json()["reply"]
+        assert len(res.json()["referenced_chapters"]) >= 1
+        # Verify textbook context was passed to ask_ai_tutor
+        assert "Joyful Mathematics" in mock_tutor.call_args.kwargs["textbook_context"]

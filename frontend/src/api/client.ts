@@ -394,6 +394,16 @@ export const homeworkApi = {
     request<AppNotification>(`/api/homework/notifications/${notifId}/read`, {
       method: "POST",
     }),
+
+  askAiTutor: (payload: {
+    message: string;
+    homework_id?: number | null;
+    history?: Array<{ role: "user" | "assistant"; content: string }>;
+  }) =>
+    request<{ reply: string; referenced_chapters: string[] }>("/api/homework/student/ai-tutor", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 };
 
 export const ceoApi = {
