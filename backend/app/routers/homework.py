@@ -662,7 +662,9 @@ async def student_ai_tutor(
             ref_label = f"{bk.title} - Ch {ch.chapter_number}: {ch.chapter_title}"
             referenced.append(ref_label)
             q_lines = "\n".join(
-                f"  Q{q.question_number}: {q.question_text}" for q in ch.questions[:10]
+                f"  Q{q.question_number}: {q.question_text}"
+                + (f" (Options: {', '.join(q.options)})" if q.options else "")
+                for q in ch.questions[:10]
             )
             tb_parts.append(
                 f"[{ref_label}]\nSummary: {ch.content_summary or ''}\n{q_lines}"

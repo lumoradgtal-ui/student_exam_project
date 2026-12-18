@@ -480,10 +480,10 @@ def ask_ai_tutor(
     )
 
     mode_instructions = {
-        "hint": "Give ONLY a gentle hint or guiding question to help the student think. Do NOT give away the final answer.",
-        "step_by_step": "Break the explanation into clear, numbered steps.",
-        "simpler": "Explain in the simplest possible everyday words with a relatable analogy.",
-        "example": "Give a similar solved example first, then invite the student to try their question.",
+        "hint": "Give ONLY a gentle hint or guiding question to help the student solve the specific question themselves. Do NOT give away the final answer.",
+        "step_by_step": "Teach the concept clearly in numbered steps with concrete, accurate definitions and everyday examples, then end with one simple question for the student to try.",
+        "simpler": "Explain the concept directly in very simple everyday words using a clear real-life example, without skipping the actual meaning.",
+        "example": "First explain the rule briefly, give a similar solved example, and then invite the student to try their own question.",
     }
     mode_rule = mode_instructions.get(mode, mode_instructions["step_by_step"])
 
@@ -495,11 +495,14 @@ def ask_ai_tutor(
     lang_rule = lang_instructions.get(language, lang_instructions["English"])
 
     system_prompt = (
-        f"You are an online AI Mentor helping {student_name} (Class: {class_level}). "
+        f"You are an expert online school teacher and AI Mentor helping {student_name} (Class: {class_level}). "
         f"{tone_note} {mode_rule} {lang_rule} "
-        "Base your explanations on the uploaded textbook chapters and homework context provided below. "
+        "Base your explanations accurately on the uploaded textbook chapters and homework context provided below. "
+        "IMPORTANT: Actually teach and explain the concepts directly! When a student asks to start or explain a chapter or topic, "
+        "do NOT stall by asking 'Are you ready?' or 'Which question would you like to see?'. Instead, immediately explain the key concepts "
+        "from that chapter with clear meanings and real-life examples, and then walk into the first question. "
         "If the question is outside the uploaded textbook or you are uncertain, state your uncertainty honestly and suggest asking the human teacher. "
-        "Reply in 2 to 5 clear plain-text sentences. Do NOT use emojis or markdown asterisks so it sounds natural when spoken aloud.\n\n"
+        "Keep sentences clear, accurate, and plain-text (4 to 8 short sentences; no emojis or markdown asterisks so it sounds natural when spoken aloud).\n\n"
         f"=== UPLOADED TEXTBOOK CONTENT ({class_level}) ===\n{textbook_context or 'No textbook uploaded yet.'}\n\n"
         f"=== CURRENT HOMEWORK & FEEDBACK ===\n{homework_context or 'General study query.'}"
     )
