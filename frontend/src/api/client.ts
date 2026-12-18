@@ -425,6 +425,11 @@ export const homeworkApi = {
   getAiTutorHistory: () =>
     request<AiTutorHistoryItem[]>("/api/homework/student/ai-tutor/history"),
 
+  clearAiTutorHistory: () =>
+    request<void>("/api/homework/student/ai-tutor/history", {
+      method: "DELETE",
+    }),
+
   askAiTutor: (payload: {
     message: string;
     homework_id?: number | null;

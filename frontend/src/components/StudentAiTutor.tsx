@@ -9,6 +9,7 @@ import {
   Mic,
   MicOff,
   Send,
+  Trash2,
   UserCheck,
   Volume2,
   VolumeX,
@@ -88,6 +89,8 @@ export default function StudentAiTutor({
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const isSendingRef = useRef(false);
+  const voiceTranscriptRef = useRef("");
 
   useEffect(() => {
     if (!isOpen || historyLoaded) return;
@@ -161,8 +164,9 @@ export default function StudentAiTutor({
 
   const sendMessage = async (textToSend: string) => {
     const trimmed = textToSend.trim() || (doubtImage ? "Please help me solve this photo." : "");
-    if (!trimmed || sending) return;
+    if (!trimmed || isSendingRef.current) return;
 
+    isSendingRef.current = true;
     const attachedFile = doubtImage;
     const userMsg: ChatMessage = { role: "user", content: trimmed };
     setMessages((prev) => [...prev, userMsg]);
@@ -192,6 +196,7 @@ export default function StudentAiTutor({
         err instanceof Error ? err.message : "Sorry, I could not answer right now.";
       setMessages((prev) => [...prev, { role: "assistant", content: errText }]);
     } finally {
+      isSendingRef.current = false;
       setSending(false);
     }
   };
@@ -245,19 +250,37 @@ export default function StudentAiTutor({
     rec.lang = language === "Hindi" ? "hi-IN" : "en-IN";
     rec.interimResults = false;
     rec.maxAlternatives = 1;
+    voiceTranscriptRef.current = "";
     rec.onresult = (event) => {
       const transcript = event.results?.[0]?.[0]?.transcript || "";
-      setListening(false);
       if (transcript.trim()) {
-        void sendMessage(transcript);
+        voiceTranscriptRef.current = transcript.trim();
+        setInput(transcript.trim());
       }
     };
     rec.onerror = () => setListening(false);
-    rec.onend = () => setListening(false);
+    rec.onend = () => {
+      setListening(false);
+      const finalVoice = voiceTranscriptRef.current.trim();
+      voiceTranscriptRef.current = "";
+      if (finalVoice) {
+        void sendMessage(finalVoice);
+      }
+    };
 
     recognitionRef.current = rec;
     setListening(true);
     rec.start();
+  };
+
+  const handleClearChat = async () => {
+    stopSpeaking();
+    try {
+      await homeworkApi.clearAiTutorHistory();
+    } catch {
+      // ignore
+    }
+    setMessages([welcomeMessage]);
   };
 
   if (!isOpen) {
@@ -301,6 +324,14 @@ export default function StudentAiTutor({
               </option>
             ))}
           </select>
+          <button
+            type="button"
+            onClick={() => void handleClearChat()}
+            className="p-1.5 rounded-[6px] hover:bg-white/15"
+            title="Clear Chat"
+          >
+            <Trash2 className="w-4 h-4" />
+          </button>
           <button
             type="button"
             onClick={() => {

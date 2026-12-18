@@ -622,6 +622,20 @@ def get_student_ai_tutor_history(
     return [_to_tutor_history_item(m) for m in msgs]
 
 
+@router.delete("/student/ai-tutor/history", status_code=status.HTTP_204_NO_CONTENT)
+def clear_student_ai_tutor_history(
+    db: Session = Depends(get_db),
+    student: User = Depends(require_student),
+):
+    """Clear non-escalated AI chat history for the current student."""
+    db.query(AiTutorMessage).filter(
+        AiTutorMessage.student_id == student.id,
+        AiTutorMessage.escalated_to_teacher == 0,
+        AiTutorMessage.is_reported_wrong == 0,
+    ).delete(synchronize_session=False)
+    db.commit()
+
+
 @router.post("/student/ai-tutor", response_model=AiTutorResponse)
 async def student_ai_tutor(
     message: str = Form(...),
