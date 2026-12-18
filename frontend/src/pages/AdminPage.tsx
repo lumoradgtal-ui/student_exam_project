@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { adminApi, authApi, syllabusApi } from "../api/client";
+import PortalLoginLayout from "../components/PortalLoginLayout";
 import { useAuth } from "../context/AuthContext";
 import type {
   ConfidenceLevel,
@@ -653,23 +654,31 @@ export default function AdminPage() {
 
   if (!user) {
     return (
-      <div className="min-h-screen flex flex-col justify-center items-center bg-[var(--color-bg-subtle)] px-4 py-12">
-        <div className="w-full max-w-md bg-[var(--color-bg-white)] rounded-[16px] border border-[var(--color-surface-border)] shadow-[var(--shadow-md)] p-8">
-          <div className="flex items-center gap-3 mb-6">
-            <div className="p-2.5 rounded-[8px] bg-[var(--color-text-primary)] text-[var(--color-bg-white)]">
-              <Shield className="w-6 h-6" />
-            </div>
-            <div>
-              <h1 className="text-[20px] leading-[28px] font-semibold text-[var(--color-text-primary)]">
-                Admin Panel Sign In
-              </h1>
-              <p className="text-[14px] leading-[21px] text-[var(--color-text-muted)]">
-                Manage question papers and submissions
-              </p>
-            </div>
-          </div>
-
-          {authError && (
+      <PortalLoginLayout
+        portalName="System Admin Panel"
+        badgeText="AI Document & Exam Studio"
+        headline="Convert any question paper PDF or image into a live online exam."
+        subtitle="Upload digital or scanned question papers, review AI-extracted questions and answer keys, publish exams, and inspect student submissions."
+        accentBgClass="bg-[var(--color-bg-mint)]"
+        accentTextClass="text-[var(--color-text-primary)]"
+        icon={<Shield className="w-3.5 h-3.5" />}
+        activePortal="admin"
+        highlights={[
+          {
+            title: "PDF, OCR & AI Question Extraction",
+            description: "Supports MCQs, Fill-in-the-blanks, Match the following, True/False, Short & Long answers.",
+          },
+          {
+            title: "Interactive Question Review Studio",
+            description: "Edit question text, verify answer confidence, adjust marks, and approve before publishing.",
+          },
+          {
+            title: "Submission Audit & Syllabus Management",
+            description: "Inspect every student's submitted answers alongside verified answer keys.",
+          },
+        ]}
+      >
+        {authError && (
             <div className="mb-4 p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">
               {authError}
             </div>
@@ -711,23 +720,23 @@ export default function AdminPage() {
             </button>
           </form>
 
-          <div className="mt-5 pt-4 border-t border-slate-100 text-xs text-slate-500">
-            <p className="font-medium text-slate-600 mb-1">Sample Admin Account:</p>
-            <p>
-              Email: <code className="bg-slate-100 px-1.5 py-0.5 rounded">admin@exam.edu</code>{" "}
-              &middot; Password:{" "}
-              <code className="bg-slate-100 px-1.5 py-0.5 rounded">admin123</code>
-            </p>
+          <div className="mt-5 pt-4 border-t border-[var(--color-bg-muted)] flex items-center justify-between gap-3 text-[12px] text-[var(--color-text-muted)]">
+            <div>
+              <span className="font-medium text-[var(--color-text-primary)]">Demo Admin:</span>{" "}
+              <code>admin@exam.edu</code> / <code>admin123</code>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setIdentifier("admin@exam.edu");
+                setPassword("admin123");
+              }}
+              className="px-2.5 py-1 rounded-[6px] bg-[var(--color-bg-mint)] text-[var(--color-text-primary)] font-medium shrink-0"
+            >
+              Auto-fill
+            </button>
           </div>
-        </div>
-
-        <div className="mt-6 text-xs text-slate-500">
-          Student?{" "}
-          <Link to="/" className="text-indigo-600 hover:underline font-medium">
-            Go to Student Portal
-          </Link>
-        </div>
-      </div>
+      </PortalLoginLayout>
     );
   }
 

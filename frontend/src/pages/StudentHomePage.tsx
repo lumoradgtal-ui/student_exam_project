@@ -20,6 +20,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { authApi, getMediaFileUrl, homeworkApi, mediaApi, studentApi } from "../api/client";
+import PortalLoginLayout from "../components/PortalLoginLayout";
 import StudentAiTutor from "../components/StudentAiTutor";
 import { useAuth } from "../context/AuthContext";
 import type {
@@ -229,23 +230,31 @@ export default function StudentHomePage() {
 
   if (!user) {
     return (
-      <div className="min-h-screen flex flex-col justify-center items-center bg-[var(--color-bg-subtle)] px-4 py-12">
-        <div className="w-full max-w-md bg-[var(--color-bg-white)] rounded-[16px] border border-[var(--color-surface-border)] shadow-[var(--shadow-md)] p-8">
-          <div className="flex items-center gap-3 mb-6">
-            <div className="p-3 rounded-[8px] bg-[var(--color-bg-peach)] text-[var(--color-accent-orange)]">
-              <BookOpen className="w-6 h-6" />
-            </div>
-            <div>
-              <h1 className="text-[20px] leading-[28px] font-semibold text-[var(--color-text-primary)]">
-                Smart School 360° · Student
-              </h1>
-              <p className="text-[14px] leading-[21px] text-[var(--color-text-muted)]">
-                Sign in to view homework &amp; examinations
-              </p>
-            </div>
-          </div>
-
-          <div className="flex border-b border-[var(--color-surface-border)] mb-6">
+      <PortalLoginLayout
+        portalName="Student Learning Portal"
+        badgeText="Class 1 – Class 10 & JEE"
+        headline="Learn smarter with your personal NCERT AI Mentor."
+        subtitle="Access assigned chapter homework, ask doubts by voice or photo, build daily study plans, and take interactive online examinations."
+        accentBgClass="bg-[var(--color-bg-peach)]"
+        accentTextClass="text-[var(--color-accent-orange)]"
+        icon={<BookOpen className="w-3.5 h-3.5" />}
+        activePortal="student"
+        highlights={[
+          {
+            title: "24/7 NCERT-Grounded AI Mentor",
+            description: "Ask questions by text, voice, or notebook photo in English, Hindi, or Hinglish.",
+          },
+          {
+            title: "Interactive Homework & Study Plan",
+            description: "Complete MCQ or written tasks and generate a personalized daily study schedule.",
+          },
+          {
+            title: "One-Question-at-a-Time Exams",
+            description: "Distraction-free online examinations with instant submission tracking.",
+          },
+        ]}
+      >
+        <div className="flex border-b border-[var(--color-surface-border)] mb-6">
             <button
               type="button"
               onClick={() => {
@@ -428,22 +437,7 @@ export default function StudentHomePage() {
               )}
             </div>
           )}
-        </div>
-
-        <div className="mt-6 flex flex-wrap justify-center gap-4 text-[14px] text-[var(--color-text-muted)]">
-          <Link to="/teacher" className="text-[var(--color-accent-purple)] hover:underline font-medium">
-            Teacher Dashboard
-          </Link>
-          <span>&middot;</span>
-          <Link to="/ceo" className="text-[var(--color-accent-purple)] hover:underline font-medium">
-            CEO Dashboard
-          </Link>
-          <span>&middot;</span>
-          <Link to="/admin" className="text-[var(--color-accent-purple)] hover:underline font-medium">
-            Admin Panel
-          </Link>
-        </div>
-      </div>
+      </PortalLoginLayout>
     );
   }
 
@@ -484,25 +478,30 @@ export default function StudentHomePage() {
       <header className="bg-[var(--color-bg-white)] border-b border-[var(--color-surface-border)] sticky top-0 z-10">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-4">
-            <div className="flex items-center gap-2">
-              <div className="p-2 rounded-[8px] bg-[var(--color-bg-peach)] text-[var(--color-accent-orange)]">
+            <div className="flex items-center gap-2.5">
+              <div className="p-2 rounded-[8px] bg-[var(--color-accent-orange)] text-[var(--color-bg-white)] shadow-[var(--shadow-sm)]">
                 <BookOpen className="w-5 h-5" />
               </div>
-              <span className="text-[16px] font-semibold text-[var(--color-text-primary)]">
-                Smart School 360°
-              </span>
+              <div>
+                <span className="text-[16px] font-semibold text-[var(--color-text-primary)] block leading-tight">
+                  Smart School 360°
+                </span>
+                <span className="text-[11px] text-[var(--color-text-muted)] hidden sm:block leading-tight">
+                  Student Portal
+                </span>
+              </div>
             </div>
 
-            <nav className="flex items-center gap-1">
+            <nav className="flex items-center gap-1 bg-[var(--color-bg-subtle)] p-1 rounded-[50px] border border-[var(--color-surface-border)]">
               <button
                 type="button"
                 onClick={() => {
                   setActiveTab("homework");
                   setActiveHomework(null);
                 }}
-                className={`px-3 py-1.5 rounded-[8px] text-[14px] font-medium ${
+                className={`px-3.5 py-1.5 rounded-[50px] text-[13px] font-semibold ${
                   activeTab === "homework"
-                    ? "bg-[var(--color-accent-orange)] text-[var(--color-bg-white)]"
+                    ? "bg-[var(--color-accent-orange)] text-[var(--color-bg-white)] shadow-[var(--shadow-sm)]"
                     : "text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)]"
                 }`}
               >
@@ -514,9 +513,9 @@ export default function StudentHomePage() {
                   setActiveTab("study_plan");
                   setActiveHomework(null);
                 }}
-                className={`px-3 py-1.5 rounded-[8px] text-[14px] font-medium ${
+                className={`px-3.5 py-1.5 rounded-[50px] text-[13px] font-semibold ${
                   activeTab === "study_plan"
-                    ? "bg-[var(--color-accent-orange)] text-[var(--color-bg-white)]"
+                    ? "bg-[var(--color-accent-orange)] text-[var(--color-bg-white)] shadow-[var(--shadow-sm)]"
                     : "text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)]"
                 }`}
               >
@@ -525,9 +524,9 @@ export default function StudentHomePage() {
               <button
                 type="button"
                 onClick={() => setActiveTab("exams")}
-                className={`px-3 py-1.5 rounded-[8px] text-[14px] font-medium ${
+                className={`px-3.5 py-1.5 rounded-[50px] text-[13px] font-semibold ${
                   activeTab === "exams"
-                    ? "bg-[var(--color-accent-orange)] text-[var(--color-bg-white)]"
+                    ? "bg-[var(--color-accent-orange)] text-[var(--color-bg-white)] shadow-[var(--shadow-sm)]"
                     : "text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)]"
                 }`}
               >

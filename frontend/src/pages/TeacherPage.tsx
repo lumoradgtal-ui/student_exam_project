@@ -16,6 +16,7 @@ import {
   Upload,
 } from "lucide-react";
 import { authApi, getMediaFileUrl, homeworkApi, mediaApi, syllabusApi } from "../api/client";
+import PortalLoginLayout from "../components/PortalLoginLayout";
 import { useAuth } from "../context/AuthContext";
 import type {
   AiTutorHistoryItem,
@@ -453,23 +454,31 @@ export default function TeacherPage() {
 
   if (!user) {
     return (
-      <div className="min-h-screen flex flex-col justify-center items-center bg-[var(--color-bg-subtle)] px-4 py-12">
-        <div className="w-full max-w-md bg-[var(--color-bg-white)] rounded-[16px] border border-[var(--color-surface-border)] shadow-[var(--shadow-md)] p-8">
-          <div className="flex items-center gap-3 mb-6">
-            <div className="p-2.5 rounded-[8px] bg-[var(--color-surface-lavender)] text-[var(--color-accent-purple)]">
-              <BookOpen className="w-6 h-6" />
-            </div>
-            <div>
-              <h1 className="text-[20px] font-semibold text-[var(--color-text-primary)]">
-                Teacher Dashboard Login
-              </h1>
-              <p className="text-[14px] text-[var(--color-text-muted)]">
-                Search digitised syllabus, assign &amp; review homework
-              </p>
-            </div>
-          </div>
-
-          {authError && (
+      <PortalLoginLayout
+        portalName="Teacher Command Center"
+        badgeText="Class 1 – Class 10 Faculty"
+        headline="Turn any textbook into interactive homework & exams in minutes."
+        subtitle="Upload your class textbook once, select chapters and questions, auto-check all student submissions with AI, and resolve escalated student doubts."
+        accentBgClass="bg-[var(--color-surface-lavender)]"
+        accentTextClass="text-[var(--color-accent-purple)]"
+        icon={<BookOpen className="w-3.5 h-3.5" />}
+        activePortal="teacher"
+        highlights={[
+          {
+            title: "Chapter-Wise Textbook Ingestion",
+            description: "Upload PDFs to auto-extract chapters and questions scoped strictly to your class.",
+          },
+          {
+            title: "AI Auto-Check All Submissions",
+            description: "Provide the answer key once and let AI grade every student submission for your approval.",
+          },
+          {
+            title: "Student AI Doubt Escalations",
+            description: "Review and resolve doubts whenever students ask for a human teacher.",
+          },
+        ]}
+      >
+        {authError && (
             <div className="mb-4 p-3 rounded-[8px] bg-[var(--color-surface-pink)] border border-[var(--color-accent-orange-dark)] text-[14px] text-[var(--color-text-primary)]">
               {authError}
             </div>
@@ -545,21 +554,7 @@ export default function TeacherPage() {
               </button>
             </div>
           </div>
-        </div>
-        <div className="mt-6 flex gap-4 text-[14px] text-[var(--color-text-muted)]">
-          <Link to="/" className="text-[var(--color-accent-purple)] hover:underline">
-            Student Portal
-          </Link>
-          <span>&middot;</span>
-          <Link to="/ceo" className="text-[var(--color-accent-purple)] hover:underline">
-            CEO Dashboard
-          </Link>
-          <span>&middot;</span>
-          <Link to="/admin" className="text-[var(--color-accent-purple)] hover:underline">
-            Admin Panel
-          </Link>
-        </div>
-      </div>
+      </PortalLoginLayout>
     );
   }
 
@@ -596,20 +591,27 @@ export default function TeacherPage() {
     <div className="min-h-screen bg-[var(--color-bg-subtle)]">
       <header className="bg-[var(--color-bg-white)] border-b border-[var(--color-surface-border)] sticky top-0 z-10">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-5">
-            <div className="flex items-center gap-2">
-              <BookOpen className="w-5 h-5 text-[var(--color-accent-purple)]" />
-              <span className="font-semibold text-[var(--color-text-primary)]">
-                Smart School 360° · Teacher
-              </span>
+          <div className="flex items-center gap-4 min-w-0">
+            <div className="flex items-center gap-2.5 shrink-0">
+              <div className="p-2 rounded-[8px] bg-[var(--color-accent-purple)] text-[var(--color-bg-white)] shadow-[var(--shadow-sm)]">
+                <BookOpen className="w-5 h-5" />
+              </div>
+              <div>
+                <span className="font-semibold text-[16px] text-[var(--color-text-primary)] block leading-tight">
+                  Smart School 360°
+                </span>
+                <span className="text-[11px] text-[var(--color-text-muted)] hidden sm:block leading-tight">
+                  Teacher · {user.class_level || "All Classes"}
+                </span>
+              </div>
             </div>
-            <nav className="flex items-center gap-1">
+            <nav className="flex items-center gap-1 bg-[var(--color-bg-subtle)] p-1 rounded-[50px] border border-[var(--color-surface-border)] overflow-x-auto">
               <button
                 type="button"
                 onClick={() => setActiveTab("assign")}
-                className={`px-3 py-1.5 rounded-[8px] text-[14px] font-medium ${
+                className={`px-3.5 py-1.5 rounded-[50px] text-[13px] font-semibold whitespace-nowrap ${
                   activeTab === "assign"
-                    ? "bg-[var(--color-accent-purple)] text-[var(--color-bg-white)]"
+                    ? "bg-[var(--color-accent-purple)] text-[var(--color-bg-white)] shadow-[var(--shadow-sm)]"
                     : "text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)]"
                 }`}
               >
@@ -621,9 +623,9 @@ export default function TeacherPage() {
                   setActiveTab("textbooks");
                   void loadBooks();
                 }}
-                className={`px-3 py-1.5 rounded-[8px] text-[14px] font-medium ${
+                className={`px-3.5 py-1.5 rounded-[50px] text-[13px] font-semibold whitespace-nowrap ${
                   activeTab === "textbooks"
-                    ? "bg-[var(--color-accent-purple)] text-[var(--color-bg-white)]"
+                    ? "bg-[var(--color-accent-purple)] text-[var(--color-bg-white)] shadow-[var(--shadow-sm)]"
                     : "text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)]"
                 }`}
               >
@@ -635,9 +637,9 @@ export default function TeacherPage() {
                   setActiveTab("submissions");
                   void loadTeacherHomeworks();
                 }}
-                className={`px-3 py-1.5 rounded-[8px] text-[14px] font-medium ${
+                className={`px-3.5 py-1.5 rounded-[50px] text-[13px] font-semibold whitespace-nowrap ${
                   activeTab === "submissions"
-                    ? "bg-[var(--color-accent-purple)] text-[var(--color-bg-white)]"
+                    ? "bg-[var(--color-accent-purple)] text-[var(--color-bg-white)] shadow-[var(--shadow-sm)]"
                     : "text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)]"
                 }`}
               >
@@ -649,9 +651,9 @@ export default function TeacherPage() {
                   setActiveTab("doubts");
                   void loadAiDoubts();
                 }}
-                className={`px-3 py-1.5 rounded-[8px] text-[14px] font-medium ${
+                className={`px-3.5 py-1.5 rounded-[50px] text-[13px] font-semibold whitespace-nowrap ${
                   activeTab === "doubts"
-                    ? "bg-[var(--color-accent-purple)] text-[var(--color-bg-white)]"
+                    ? "bg-[var(--color-accent-purple)] text-[var(--color-bg-white)] shadow-[var(--shadow-sm)]"
                     : "text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)]"
                 }`}
               >
@@ -660,9 +662,9 @@ export default function TeacherPage() {
               <button
                 type="button"
                 onClick={() => setActiveTab("library")}
-                className={`px-3 py-1.5 rounded-[8px] text-[14px] font-medium ${
+                className={`px-3.5 py-1.5 rounded-[50px] text-[13px] font-semibold whitespace-nowrap ${
                   activeTab === "library"
-                    ? "bg-[var(--color-accent-purple)] text-[var(--color-bg-white)]"
+                    ? "bg-[var(--color-accent-purple)] text-[var(--color-bg-white)] shadow-[var(--shadow-sm)]"
                     : "text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)]"
                 }`}
               >

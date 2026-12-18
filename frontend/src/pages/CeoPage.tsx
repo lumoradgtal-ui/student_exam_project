@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
 import {
   Activity,
   BarChart3,
@@ -12,6 +11,7 @@ import {
   Users,
 } from "lucide-react";
 import { authApi, ceoApi } from "../api/client";
+import PortalLoginLayout from "../components/PortalLoginLayout";
 import { useAuth } from "../context/AuthContext";
 import type { CeoAnalytics } from "../types";
 
@@ -69,23 +69,31 @@ export default function CeoPage() {
 
   if (!user) {
     return (
-      <div className="min-h-screen flex flex-col justify-center items-center bg-[var(--color-bg-subtle)] px-4 py-12">
-        <div className="w-full max-w-md bg-[var(--color-bg-white)] rounded-[16px] border border-[var(--color-surface-border)] shadow-[var(--shadow-md)] p-8">
-          <div className="flex items-center gap-3 mb-6">
-            <div className="p-2.5 rounded-[8px] bg-[var(--color-surface-blue)] text-[var(--color-accent-blue)]">
-              <BarChart3 className="w-6 h-6" />
-            </div>
-            <div>
-              <h1 className="text-[20px] font-semibold text-[var(--color-text-primary)]">
-                Main CEO Dashboard
-              </h1>
-              <p className="text-[14px] text-[var(--color-text-muted)]">
-                Overall school activity &amp; completion analytics
-              </p>
-            </div>
-          </div>
-
-          {authError && (
+      <PortalLoginLayout
+        portalName="Executive CEO Dashboard"
+        badgeText="School-Wide Live Telemetry"
+        headline="Monitor every class, teacher, and student outcome in real time."
+        subtitle="Track textbook digitisation, daily homework assignments, AI-assisted grading, and class-by-class completion rates from a single executive view."
+        accentBgClass="bg-[var(--color-surface-blue)]"
+        accentTextClass="text-[var(--color-accent-blue)]"
+        icon={<BarChart3 className="w-3.5 h-3.5" />}
+        activePortal="ceo"
+        highlights={[
+          {
+            title: "Class-by-Class Completion Tracking",
+            description: "Compare pending, submitted, correction-requested, and completed work across Class 1–10.",
+          },
+          {
+            title: "Teacher & Student Workflow Visibility",
+            description: "See active textbooks, chapter assignments, and submission velocity at a glance.",
+          },
+          {
+            title: "Action-Needed Alerts",
+            description: "Spot bottlenecks where submissions are waiting for review or corrections.",
+          },
+        ]}
+      >
+        {authError && (
             <div className="mb-4 p-3 rounded-[8px] bg-[var(--color-surface-pink)] border border-[var(--color-accent-orange-dark)] text-[14px]">
               {authError}
             </div>
@@ -144,21 +152,7 @@ export default function CeoPage() {
               Auto-fill
             </button>
           </div>
-        </div>
-        <div className="mt-6 flex gap-4 text-[14px] text-[var(--color-text-muted)]">
-          <Link to="/" className="text-[var(--color-accent-purple)] hover:underline">
-            Student Portal
-          </Link>
-          <span>&middot;</span>
-          <Link to="/teacher" className="text-[var(--color-accent-purple)] hover:underline">
-            Teacher Dashboard
-          </Link>
-          <span>&middot;</span>
-          <Link to="/admin" className="text-[var(--color-accent-purple)] hover:underline">
-            Admin Panel
-          </Link>
-        </div>
-      </div>
+      </PortalLoginLayout>
     );
   }
 
@@ -187,10 +181,17 @@ export default function CeoPage() {
       <header className="bg-[var(--color-bg-white)] border-b border-[var(--color-surface-border)] sticky top-0 z-10">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
-            <BarChart3 className="w-5 h-5 text-[var(--color-accent-blue)]" />
-            <span className="font-semibold text-[var(--color-text-primary)]">
-              Smart School 360° · Main CEO Dashboard
-            </span>
+            <div className="p-2 rounded-[8px] bg-[var(--color-accent-blue)] text-[var(--color-bg-white)] shadow-[var(--shadow-sm)]">
+              <BarChart3 className="w-5 h-5" />
+            </div>
+            <div>
+              <span className="font-semibold text-[16px] text-[var(--color-text-primary)] block leading-tight">
+                Smart School 360°
+              </span>
+              <span className="text-[11px] text-[var(--color-text-muted)] hidden sm:block leading-tight">
+                Main CEO Dashboard
+              </span>
+            </div>
           </div>
           <div className="flex items-center gap-3">
             <button
@@ -222,6 +223,30 @@ export default function CeoPage() {
 
         {analytics && (
           <>
+            {/* Executive Overview Banner */}
+            <section className="rounded-[20px] bg-[var(--color-text-primary)] text-[var(--color-bg-white)] p-6 sm:p-8 shadow-[var(--shadow-lg)]">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div>
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[50px] bg-white/10 text-[12px] font-semibold mb-2">
+                    <Sparkles className="w-3.5 h-3.5 text-[var(--color-bg-mint)]" />
+                    Executive Command View
+                  </span>
+                  <h1 className="text-[24px] sm:text-[28px] font-semibold leading-tight">
+                    School-Wide Learning &amp; Completion Telemetry
+                  </h1>
+                  <p className="text-[14px] text-white/75 mt-1">
+                    Live overview across {analytics.total_books} digitised books, {analytics.total_teachers} faculty, and {analytics.total_students} students.
+                  </p>
+                </div>
+                <div className="bg-white/10 rounded-[16px] px-5 py-3.5 border border-white/15 shrink-0">
+                  <div className="text-[12px] text-white/75">Overall Completion Rate</div>
+                  <div className="text-[28px] font-semibold tabular-nums mt-0.5">
+                    {analytics.completion_rate}%
+                  </div>
+                </div>
+              </div>
+            </section>
+
             {/* KPI Summary Cards */}
             <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="bg-[var(--color-bg-white)] rounded-[16px] border border-[var(--color-surface-border)] shadow-[var(--shadow-sm)] p-5">

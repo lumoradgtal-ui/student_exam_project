@@ -64,7 +64,48 @@ button:focus-visible,
 a:focus-visible,
 input:focus-visible,
 select:focus-visible,
+select:focus-visible,
 textarea:focus-visible {
   outline: 2px solid var(--color-accent-purple);
   outline-offset: 2px;
+}
+
+.edtech-card {
+  background-color: var(--color-bg-white);
+  border: 1px solid var(--color-surface-border);
+  border-radius: 16px;
+  box-shadow: var(--shadow-md);
+  transition: transform var(--duration-base) ease, box-shadow var(--duration-base) ease, border-color var(--duration-base) ease;
+}
+
+.edtech-card-interactive:hover {
+  transform: translateY(-2px);
+  border-color: var(--color-accent-violet);
+  box-shadow: var(--shadow-xl);
+}
+
+.edtech-pill {
+  border-radius: 50px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle custom scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: var(--color-bg-subtle);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-surface-border);
+  border-radius: 50px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-text-muted);
 }
