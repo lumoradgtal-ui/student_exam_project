@@ -412,6 +412,7 @@ class HomeworkSubmissionOut(BaseModel):
     ai_max_score: Optional[float] = None
     ai_verdict: Optional[str] = None
     ai_evaluation: Optional[str] = None
+    ai_approved: int = 0
     submitted_at: Optional[datetime] = None
     completed_at: Optional[datetime] = None
     updated_at: datetime
@@ -441,8 +442,70 @@ class AiTutorRequest(BaseModel):
 
 
 class AiTutorResponse(BaseModel):
+    message_id: int
     reply: str
+    model_used: Optional[str] = None
+    image_path: Optional[str] = None
     referenced_chapters: List[str] = Field(default_factory=list)
+
+
+class AiTutorHistoryItem(BaseModel):
+    id: int
+    student_id: int
+    student_name: Optional[str] = None
+    student_code: Optional[str] = None
+    class_level: Optional[str] = None
+    homework_id: Optional[int] = None
+    role: str
+    content: str
+    image_path: Optional[str] = None
+    mode: str
+    language: str
+    model_used: Optional[str] = None
+    referenced_chapters: Optional[List[str]] = None
+    is_reported_wrong: int = 0
+    report_reason: Optional[str] = None
+    escalated_to_teacher: int = 0
+    teacher_resolution: Optional[str] = None
+    resolved_at: Optional[datetime] = None
+    created_at: datetime
+
+
+class AiTutorFeedbackRequest(BaseModel):
+    action: Literal["report_wrong", "escalate_to_teacher"]
+    reason: Optional[str] = None
+
+
+class TeacherDoubtResolveRequest(BaseModel):
+    teacher_resolution: str = Field(..., min_length=1, max_length=4000)
+
+
+class StudyPlanGenerateRequest(BaseModel):
+    available_minutes: int = Field(default=60, ge=15, le=480)
+    goal: Optional[str] = None
+
+
+class StudyPlanItemOut(BaseModel):
+    id: int
+    student_id: int
+    title: str
+    subject: str
+    task_type: str
+    duration_minutes: int
+    scheduled_date: str
+    reason: Optional[str] = None
+    status: str
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class StudyPlanStatusUpdate(BaseModel):
+    status: Literal["accepted", "completed", "skipped"]
+
+
+class ApproveAiGradesRequest(BaseModel):
+    submission_id: Optional[int] = None
 
 
 class NotificationOut(BaseModel):

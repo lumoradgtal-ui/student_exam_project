@@ -27,6 +27,7 @@ import type {
   ExaminationStudent,
   Homework,
   HomeworkSubmission,
+  StudyPlanItem,
 } from "../types";
 
 export default function StudentHomePage() {
@@ -43,7 +44,11 @@ export default function StudentHomePage() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [authSubmitting, setAuthSubmitting] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<"homework" | "exams">("homework");
+  const [activeTab, setActiveTab] = useState<"homework" | "study_plan" | "exams">("homework");
+  const [studyPlan, setStudyPlan] = useState<StudyPlanItem[]>([]);
+  const [studyMinutes, setStudyMinutes] = useState(60);
+  const [studyGoal, setStudyGoal] = useState("");
+  const [generatingPlan, setGeneratingPlan] = useState(false);
 
   // Homework & notifications state
   const [homeworks, setHomeworks] = useState<Homework[]>([]);
@@ -70,16 +75,18 @@ export default function StudentHomePage() {
     setExamsLoading(true);
     setExamsError(null);
     try {
-      const [exData, hwData, subData, notifData] = await Promise.all([
+      const [exData, hwData, subData, notifData, planData] = await Promise.all([
         studentApi.listPublishedExaminations(),
         homeworkApi.listStudentHomeworks(),
         homeworkApi.listMySubmissions(),
         homeworkApi.listNotifications(),
+        homeworkApi.getStudyPlan(),
       ]);
       setExams(exData);
       setHomeworks(hwData);
       setHwSubmissions(subData);
       setNotifications(notifData);
+      setStudyPlan(planData);
     } catch (err) {
       setExamsError(err instanceof Error ? err.message : "Failed to load student data");
     } finally {
@@ -500,6 +507,20 @@ export default function StudentHomePage() {
                 }`}
               >
                 My Homework
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab("study_plan");
+                  setActiveHomework(null);
+                }}
+                className={`px-3 py-1.5 rounded-[8px] text-[14px] font-medium ${
+                  activeTab === "study_plan"
+                    ? "bg-[var(--color-accent-orange)] text-[var(--color-bg-white)]"
+                    : "text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)]"
+                }`}
+              >
+                AI Study Plan
               </button>
               <button
                 type="button"
@@ -985,6 +1006,152 @@ export default function StudentHomePage() {
               </button>
             </form>
           </section>
+        )}
+
+        {/* TAB: AI STUDY & REVISION PLAN (Section 09) */}
+        {activeTab === "study_plan" && (
+          <div className="space-y-6">
+            <section className="bg-[var(--color-bg-white)] rounded-[16px] border border-[var(--color-surface-border)] shadow-[var(--shadow-sm)] p-6 space-y-4">
+              <div>
+                <h2 className="text-[18px] font-semibold text-[var(--color-text-primary)]">
+                  AI Study &amp; Revision Planner
+                </h2>
+                <p className="text-[13px] text-[var(--color-text-muted)]">
+                  AI suggests a realistic study plan with breaks based on your pending work. You can accept, complete, or skip any item.
+                </p>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setGeneratingPlan(true);
+                  setHwMessage(null);
+                  try {
+                    const items = await homeworkApi.generateStudyPlan(studyMinutes, studyGoal);
+                    setStudyPlan(items);
+                  } catch (err) {
+                    setHwMessage(
+                      err instanceof Error ? err.message : "Could not generate study plan"
+                    );
+                  } finally {
+                    setGeneratingPlan(false);
+                  }
+                }}
+                className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end"
+              >
+                <div>
+                  <label className="block text-[12px] font-medium text-[var(--color-text-secondary)] mb-1">
+                    Available Minutes Today
+                  </label>
+                  <input
+                    type="number"
+                    min={15}
+                    max={480}
+                    value={studyMinutes}
+                    onChange={(e) => setStudyMinutes(Number(e.target.value) || 60)}
+                    className="w-full px-3 py-2 rounded-[8px] border border-[var(--color-surface-border)] text-[14px]"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[12px] font-medium text-[var(--color-text-secondary)] mb-1">
+                    Today&apos;s Goal (optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={studyGoal}
+                    onChange={(e) => setStudyGoal(e.target.value)}
+                    placeholder="e.g. Finish Chapter 3 and revise counting"
+                    className="w-full px-3 py-2 rounded-[8px] border border-[var(--color-surface-border)] text-[14px]"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={generatingPlan}
+                  className="py-2.5 px-4 rounded-[8px] bg-[var(--color-accent-purple)] hover:bg-[var(--color-accent-indigo)] disabled:opacity-50 text-[var(--color-bg-white)] text-[14px] font-medium"
+                >
+                  {generatingPlan ? "Planning..." : "Suggest Study Plan"}
+                </button>
+              </form>
+            </section>
+
+            <div className="space-y-3">
+              {studyPlan.length === 0 ? (
+                <div className="bg-[var(--color-bg-white)] rounded-[16px] border border-[var(--color-surface-border)] p-8 text-center text-[14px] text-[var(--color-text-muted)]">
+                  Click &quot;Suggest Study Plan&quot; above to generate a personalized schedule with breaks.
+                </div>
+              ) : (
+                studyPlan.map((item) => (
+                  <div
+                    key={item.id}
+                    className={`p-4 rounded-[12px] border flex flex-wrap items-center justify-between gap-4 ${
+                      item.task_type === "break"
+                        ? "bg-[var(--color-bg-cream)] border-[var(--color-accent-orange)]"
+                        : item.status === "completed"
+                        ? "bg-[var(--color-bg-mint)] border-[var(--color-surface-border)]"
+                        : "bg-[var(--color-bg-white)] border-[var(--color-surface-border)]"
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="px-2 py-0.5 rounded-[50px] bg-[var(--color-surface-blue)] text-[11px] font-medium">
+                          {item.task_type.toUpperCase()} · {item.duration_minutes} min
+                        </span>
+                        <span className="text-[12px] text-[var(--color-text-muted)]">
+                          {item.subject}
+                        </span>
+                      </div>
+                      <div className="font-semibold text-[15px] text-[var(--color-text-primary)] mt-1">
+                        {item.title}
+                      </div>
+                      {item.reason && (
+                        <div className="text-[12px] text-[var(--color-text-secondary)] mt-0.5">
+                          Why: {item.reason}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      {item.status === "suggested" && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const upd = await homeworkApi.updateStudyPlanStatus(item.id, "accepted");
+                            setStudyPlan((prev) => prev.map((x) => (x.id === item.id ? upd : x)));
+                          }}
+                          className="px-3 py-1.5 rounded-[8px] bg-[var(--color-accent-purple)] text-[var(--color-bg-white)] text-[12px] font-medium"
+                        >
+                          Accept
+                        </button>
+                      )}
+                      {item.status !== "completed" && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const upd = await homeworkApi.updateStudyPlanStatus(item.id, "completed");
+                            setStudyPlan((prev) => prev.map((x) => (x.id === item.id ? upd : x)));
+                          }}
+                          className="px-3 py-1.5 rounded-[8px] bg-[var(--color-bg-mint)] text-[var(--color-text-primary)] text-[12px] font-medium border border-[var(--color-surface-border)]"
+                        >
+                          Mark Done
+                        </button>
+                      )}
+                      {item.status !== "skipped" && item.status !== "completed" && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const upd = await homeworkApi.updateStudyPlanStatus(item.id, "skipped");
+                            setStudyPlan((prev) => prev.map((x) => (x.id === item.id ? upd : x)));
+                          }}
+                          className="px-3 py-1.5 rounded-[8px] border border-[var(--color-surface-border)] text-[12px]"
+                        >
+                          Skip
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
         )}
 
         {/* TAB 2: EXAMINATIONS (Existing Standalone Exam Portal) */}

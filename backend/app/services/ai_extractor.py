@@ -461,8 +461,14 @@ def ask_ai_tutor(
     textbook_context: str,
     homework_context: str = "",
     history: Optional[list[dict[str, str]]] = None,
-) -> str:
-    """Answer student questions using uploaded textbook content and homework/correction context."""
+    mode: str = "step_by_step",
+    language: str = "English",
+    image_bytes: Optional[bytes] = None,
+    image_mime: Optional[str] = None,
+) -> tuple[str, str]:
+    """Answer student questions using textbook content, optional photo/handwriting, mode, and language.
+    Returns (reply_text, model_used).
+    """
     settings = get_settings()
     provider = settings.LLM_PROVIDER.strip().lower()
 
@@ -470,15 +476,30 @@ def ask_ai_tutor(
     tone_note = (
         "Use very simple, warm, encouraging words and short sentences suitable for a young child."
         if is_young
-        else "Explain clearly step-by-step like a supportive online school teacher."
+        else "Explain clearly like a supportive online school teacher."
     )
 
+    mode_instructions = {
+        "hint": "Give ONLY a gentle hint or guiding question to help the student think. Do NOT give away the final answer.",
+        "step_by_step": "Break the explanation into clear, numbered steps.",
+        "simpler": "Explain in the simplest possible everyday words with a relatable analogy.",
+        "example": "Give a similar solved example first, then invite the student to try their question.",
+    }
+    mode_rule = mode_instructions.get(mode, mode_instructions["step_by_step"])
+
+    lang_instructions = {
+        "English": "Reply in clear English.",
+        "Hindi": "Reply in simple Hindi (Devanagari script).",
+        "Hinglish": "Reply in natural Hinglish (Hindi words in Roman script mixed with simple English, like 'Dekho, is question mein...').",
+    }
+    lang_rule = lang_instructions.get(language, lang_instructions["English"])
+
     system_prompt = (
-        f"You are an online AI Teacher helping {student_name} (Class: {class_level}). "
-        f"{tone_note} "
+        f"You are an online AI Mentor helping {student_name} (Class: {class_level}). "
+        f"{tone_note} {mode_rule} {lang_rule} "
         "Base your explanations on the uploaded textbook chapters and homework context provided below. "
-        "Help the student understand concepts, solve homework step-by-step, and address any teacher correction notes. "
-        "Reply in 2 to 4 short, clear, plain-text sentences. Do NOT use emojis, markdown asterisks, or bullet symbols so it sounds natural when spoken aloud.\n\n"
+        "If the question is outside the uploaded textbook or you are uncertain, state your uncertainty honestly and suggest asking the human teacher. "
+        "Reply in 2 to 5 clear plain-text sentences. Do NOT use emojis or markdown asterisks so it sounds natural when spoken aloud.\n\n"
         f"=== UPLOADED TEXTBOOK CONTENT ({class_level}) ===\n{textbook_context or 'No textbook uploaded yet.'}\n\n"
         f"=== CURRENT HOMEWORK & FEEDBACK ===\n{homework_context or 'General study query.'}"
     )
@@ -504,19 +525,24 @@ def ask_ai_tutor(
         from google.genai import types
 
         client = genai.Client(api_key=settings.GEMINI_API_KEY)
+        contents: list = [full_prompt]
+        if image_bytes and image_mime:
+            contents.append(types.Part.from_bytes(data=image_bytes, mime_type=image_mime))
+
         candidate_models = [settings.GEMINI_MODEL, "gemini-2.5-flash-lite", "gemini-2.0-flash"]
         last_exc: Exception | None = None
         for idx, mdl in enumerate(dict.fromkeys(candidate_models)):
             try:
                 response = client.models.generate_content(
                     model=mdl,
-                    contents=full_prompt,
+                    contents=contents,
                     config=types.GenerateContentConfig(
                         system_instruction=system_prompt,
                         temperature=0.4,
                     ),
                 )
-                return (response.text or "").strip() or "I am here to help! Could you please repeat your question?"
+                reply = (response.text or "").strip() or "I am here to help! Could you please repeat your question?"
+                return reply, mdl
             except Exception as exc:
                 last_exc = exc
                 if idx < len(candidate_models) - 1:
@@ -544,11 +570,114 @@ def ask_ai_tutor(
                 temperature=0.4,
                 messages=messages,
             )
-            return (response.choices[0].message.content or "").strip()
+            return (response.choices[0].message.content or "").strip(), settings.OPENAI_MODEL
         except Exception as exc:
             raise AIExtractionError(f"AI Tutor request failed: {exc}") from exc
 
     raise AIExtractionError(f"Unsupported LLM_PROVIDER: {settings.LLM_PROVIDER}")
+
+
+STUDY_PLAN_PROMPT = """You are an empathetic academic study planner.
+Generate a realistic study and revision plan for the student based on their pending homeworks, corrections needed, and available study minutes per day.
+
+Rules:
+1. Always include short breaks ("task_type": "break") between study blocks so the plan is healthy and realistic.
+2. Prioritize overdue/correction-required tasks first ("task_type": "revision" or "study"), explaining WHY in `reason`.
+3. Keep total minutes within the student's available daily minutes.
+4. Return ONLY valid JSON:
+{
+  "items": [
+    {
+      "title": "string",
+      "subject": "string",
+      "task_type": "study" | "revision" | "break",
+      "duration_minutes": 20,
+      "scheduled_date": "Today",
+      "reason": "short explanation of priority"
+    }
+  ]
+}
+"""
+
+
+def generate_study_plan_with_ai(
+    student_name: str,
+    class_level: str,
+    available_minutes: int,
+    goal: str,
+    tasks_context: str,
+) -> list[dict]:
+    """Generate a personalized study & revision plan with breaks and explanations."""
+    settings = get_settings()
+    provider = settings.LLM_PROVIDER.strip().lower()
+    prompt = (
+        f"Student: {student_name} ({class_level})\n"
+        f"Available study time today: {available_minutes} minutes\n"
+        f"Student goal: {goal or 'Complete pending homework and revise key chapters'}\n\n"
+        f"Pending & Correction Work:\n{tasks_context or 'No pending homeworks; suggest light textbook revision.'}"
+    )
+
+    if provider == "gemini":
+        if not settings.GEMINI_API_KEY:
+            raise AIExtractionError("GEMINI_API_KEY is not configured.")
+        import time
+        from google import genai
+        from google.genai import types
+
+        client = genai.Client(api_key=settings.GEMINI_API_KEY)
+        candidate_models = [settings.GEMINI_MODEL, "gemini-2.5-flash-lite", "gemini-2.0-flash"]
+        raw_response = ""
+        last_exc: Exception | None = None
+        for idx, mdl in enumerate(dict.fromkeys(candidate_models)):
+            try:
+                response = client.models.generate_content(
+                    model=mdl,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        system_instruction=STUDY_PLAN_PROMPT,
+                        response_mime_type="application/json",
+                        temperature=0.3,
+                    ),
+                )
+                raw_response = response.text or ""
+                break
+            except Exception as exc:
+                last_exc = exc
+                if idx < len(candidate_models) - 1:
+                    time.sleep(0.8)
+                    continue
+                raise AIExtractionError(f"Study plan generation failed: {exc}") from last_exc
+    elif provider in {"openai", "openai_compatible"}:
+        if not settings.OPENAI_API_KEY:
+            raise AIExtractionError("OPENAI_API_KEY is not configured.")
+        from openai import OpenAI
+
+        kwargs = {"api_key": settings.OPENAI_API_KEY}
+        if settings.OPENAI_BASE_URL:
+            kwargs["base_url"] = settings.OPENAI_BASE_URL
+        client = OpenAI(**kwargs)
+        response = client.chat.completions.create(
+            model=settings.OPENAI_MODEL,
+            temperature=0.3,
+            response_format={"type": "json_object"},
+            messages=[
+                {"role": "system", "content": STUDY_PLAN_PROMPT},
+                {"role": "user", "content": prompt},
+            ],
+        )
+        raw_response = response.choices[0].message.content or ""
+    else:
+        raise AIExtractionError(f"Unsupported LLM_PROVIDER: {settings.LLM_PROVIDER}")
+
+    cleaned = _strip_markdown_fences(raw_response)
+    try:
+        parsed = json.loads(cleaned)
+        items = parsed.get("items", [])
+        if not isinstance(items, list):
+            return []
+        return items
+    except json.JSONDecodeError as exc:
+        raise AIExtractionError(f"Study plan returned invalid JSON: {exc}") from exc
 
 
 HOMEWORK_GRADING_PROMPT = """You are an AI teaching assistant grading a student's homework submission against the teacher's reference answer key.

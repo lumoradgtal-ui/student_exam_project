@@ -667,19 +667,69 @@ def test_student_ai_tutor_grounded_in_textbook_and_homework(test_env):
     client, _ = test_env
 
     c1_token = _login(client, "/api/auth/student/login", "STU-C1-01", "student123")
+    t1_token = _login(client, "/api/auth/teacher/login", "teacher1@school.edu", "teacher123")
     c1_headers = {"Authorization": f"Bearer {c1_token}"}
+    t1_headers = {"Authorization": f"Bearer {t1_token}"}
 
-    with patch("app.routers.homework.ask_ai_tutor", return_value="Counting 1 to 9 is fun! Count 1, 2, 3...") as mock_tutor:
+    with patch(
+        "app.routers.homework.ask_ai_tutor",
+        return_value=("Dekho, 1 se 9 tak count karo!", "gemini-3.5-flash-lite"),
+    ) as mock_tutor:
         res = client.post(
             "/api/homework/student/ai-tutor",
             headers=c1_headers,
-            json={"message": "Can you explain Chapter 8 numbers?"},
+            data={"message": "Can you explain Chapter 8 numbers?", "mode": "hint", "language": "Hinglish"},
         )
         assert res.status_code == 200, res.text
-        assert "Counting" in res.json()["reply"]
-        assert len(res.json()["referenced_chapters"]) >= 1
-        # Verify textbook context was passed to ask_ai_tutor
+        data = res.json()
+        assert "count" in data["reply"].lower()
+        assert data["model_used"] == "gemini-3.5-flash-lite"
         assert "Joyful Mathematics" in mock_tutor.call_args.kwargs["textbook_context"]
+        msg_id = data["message_id"]
+
+    # Persisted history + escalate to teacher + teacher resolution
+    hist = client.get("/api/homework/student/ai-tutor/history", headers=c1_headers).json()
+    assert len(hist) == 2
+
+    esc = client.post(
+        f"/api/homework/student/ai-tutor/{msg_id}/feedback",
+        headers=c1_headers,
+        json={"action": "escalate_to_teacher", "reason": "Need teacher example"},
+    )
+    assert esc.status_code == 200
+    assert esc.json()["escalated_to_teacher"] == 1
+
+    doubts = client.get("/api/homework/teacher/ai-doubts", headers=t1_headers).json()
+    assert len(doubts) == 1
+    resolved = client.post(
+        f"/api/homework/teacher/ai-doubts/{msg_id}/resolve",
+        headers=t1_headers,
+        json={"teacher_resolution": "Count apples 1 to 9 with fingers!"},
+    )
+    assert resolved.status_code == 200
+    assert "Count apples" in resolved.json()["teacher_resolution"]
+
+    # Study Plan generation & status update
+    mock_plan = [
+        {"title": "Revise Ch 1", "subject": "Mathematics", "task_type": "study", "duration_minutes": 20, "scheduled_date": "Today", "reason": "Pending homework"},
+        {"title": "Short Break", "subject": "Break", "task_type": "break", "duration_minutes": 5, "scheduled_date": "Today", "reason": "Rest"},
+    ]
+    with patch("app.routers.homework.generate_study_plan_with_ai", return_value=mock_plan):
+        plan_res = client.post(
+            "/api/homework/student/study-plan/generate",
+            headers=c1_headers,
+            json={"available_minutes": 45, "goal": "Finish math"},
+        )
+    assert plan_res.status_code == 200
+    assert len(plan_res.json()) == 2
+    item_id = plan_res.json()[0]["id"]
+    upd = client.patch(
+        f"/api/homework/student/study-plan/{item_id}",
+        headers=c1_headers,
+        json={"status": "completed"},
+    )
+    assert upd.status_code == 200
+    assert upd.json()["status"] == "completed"
 
 
 def test_teacher_batch_auto_grade_homework_with_answer_key(test_env):
@@ -724,7 +774,16 @@ def test_teacher_batch_auto_grade_homework_with_answer_key(test_env):
         )
     assert grade_res.status_code == 200, grade_res.text
     results = {r["student_code"]: r for r in grade_res.json()}
-    assert results["STU-C1-01"]["status"] == "completed"
+    # Human-in-the-loop: AI suggests grades without finalizing until teacher approves
+    assert results["STU-C1-01"]["status"] == "submitted"
+    assert results["STU-C1-01"]["ai_approved"] == 0
     assert results["STU-C1-01"]["ai_score"] == 10.0
-    assert results["STU-C1-02"]["status"] == "correction_required"
-    assert results["STU-C1-02"]["ai_score"] == 4.0
+
+    # Teacher approves all AI suggestions
+    app_res = client.post(f"/api/homework/teacher/{hw_id}/approve-ai-grades", headers=t1_headers, json={})
+    assert app_res.status_code == 200
+    approved = {r["student_code"]: r for r in app_res.json()}
+    assert approved["STU-C1-01"]["status"] == "completed"
+    assert approved["STU-C1-01"]["ai_approved"] == 1
+    assert approved["STU-C1-02"]["status"] == "correction_required"
+    assert approved["STU-C1-02"]["ai_score"] == 4.0

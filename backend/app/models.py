@@ -295,6 +295,7 @@ class HomeworkSubmission(Base):
     ai_max_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     ai_verdict: Mapped[str | None] = mapped_column(String(30), nullable=True)
     ai_evaluation: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ai_approved: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
@@ -317,4 +318,50 @@ class Notification(Base):
     link_type: Mapped[str] = mapped_column(String(50), default="homework_assigned", nullable=False)
     reference_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     is_read: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class AiTutorMessage(Base):
+    __tablename__ = "ai_tutor_messages"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    student_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    homework_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("homeworks.id", ondelete="SET NULL"), nullable=True
+    )
+    role: Mapped[str] = mapped_column(String(20), nullable=False)  # "user" | "assistant"
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    image_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    mode: Mapped[str] = mapped_column(String(30), default="step_by_step", nullable=False)
+    language: Mapped[str] = mapped_column(String(30), default="English", nullable=False)
+    model_used: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    referenced_chapters: Mapped[object | None] = mapped_column(JSONType, nullable=True)
+    is_reported_wrong: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    report_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    escalated_to_teacher: Mapped[int] = mapped_column(Integer, default=0, nullable=False, index=True)
+    teacher_resolution: Mapped[str | None] = mapped_column(Text, nullable=True)
+    resolved_by: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id"), nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+    student: Mapped["User"] = relationship("User", foreign_keys=[student_id])
+
+
+class StudyPlanItem(Base):
+    __tablename__ = "study_plan_items"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    student_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    subject: Mapped[str] = mapped_column(String(120), nullable=False)
+    task_type: Mapped[str] = mapped_column(String(30), default="study", nullable=False)  # "study" | "revision" | "break"
+    duration_minutes: Mapped[int] = mapped_column(Integer, default=20, nullable=False)
+    scheduled_date: Mapped[str] = mapped_column(String(30), nullable=False)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # suggested | accepted | completed | skipped
+    status: Mapped[str] = mapped_column(String(30), default="suggested", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)

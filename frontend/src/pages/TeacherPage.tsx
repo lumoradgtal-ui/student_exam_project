@@ -18,6 +18,7 @@ import {
 import { authApi, getMediaFileUrl, homeworkApi, mediaApi, syllabusApi } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import type {
+  AiTutorHistoryItem,
   Homework,
   HomeworkSubmission,
   MediaAsset,
@@ -47,7 +48,7 @@ export default function TeacherPage() {
   const [authSubmitting, setAuthSubmitting] = useState(false);
 
   // Navigation tabs
-  const [activeTab, setActiveTab] = useState<"assign" | "textbooks" | "submissions" | "library">("assign");
+  const [activeTab, setActiveTab] = useState<"assign" | "textbooks" | "submissions" | "doubts" | "library">("assign");
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [bannerSuccess, setBannerSuccess] = useState<string | null>(null);
 
@@ -106,6 +107,10 @@ export default function TeacherPage() {
   const [answerKeyFile, setAnswerKeyFile] = useState<File | null>(null);
   const [autoGrading, setAutoGrading] = useState(false);
 
+  // AI Doubts & Escalations state
+  const [aiDoubts, setAiDoubts] = useState<AiTutorHistoryItem[]>([]);
+  const [doubtDrafts, setDoubtDrafts] = useState<Record<number, string>>({});
+
   const runSearch = async (overrideBookId?: string) => {
     setSearching(true);
     try {
@@ -153,6 +158,15 @@ export default function TeacherPage() {
     }
   };
 
+  const loadAiDoubts = async () => {
+    try {
+      const list = await homeworkApi.listEscalatedDoubts();
+      setAiDoubts(list);
+    } catch {
+      // ignore
+    }
+  };
+
   const loadClassStudents = async (cls?: string) => {
     try {
       const target = cls || user?.class_level || "Class 1";
@@ -178,6 +192,7 @@ export default function TeacherPage() {
       void loadBooks(defaultCls || undefined);
       void loadLibrary();
       void loadTeacherHomeworks();
+      void loadAiDoubts();
       void loadClassStudents(defaultCls || "Class 1");
     }
   }, [user]);
@@ -627,6 +642,20 @@ export default function TeacherPage() {
                 }`}
               >
                 Submissions &amp; Review
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab("doubts");
+                  void loadAiDoubts();
+                }}
+                className={`px-3 py-1.5 rounded-[8px] text-[14px] font-medium ${
+                  activeTab === "doubts"
+                    ? "bg-[var(--color-accent-purple)] text-[var(--color-bg-white)]"
+                    : "text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)]"
+                }`}
+              >
+                AI Doubts{aiDoubts.filter((d) => !d.teacher_resolution).length > 0 ? ` (${aiDoubts.filter((d) => !d.teacher_resolution).length})` : ""}
               </button>
               <button
                 type="button"
@@ -1401,14 +1430,30 @@ export default function TeacherPage() {
                         onChange={(e) => setAnswerKeyFile(e.target.files?.[0] || null)}
                         className="text-[12px]"
                       />
-                      <button
-                        type="submit"
-                        disabled={autoGrading || (!answerKeyText.trim() && !answerKeyFile)}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[8px] bg-[var(--color-accent-orange)] hover:bg-[var(--color-accent-orange-dark)] disabled:opacity-50 text-[var(--color-bg-white)] text-[13px] font-medium"
-                      >
-                        <Sparkles className="w-4 h-4" />
-                        {autoGrading ? "AI Checking All..." : "Upload Answer Key & Auto-Check All"}
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="submit"
+                          disabled={autoGrading || (!answerKeyText.trim() && !answerKeyFile)}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[8px] bg-[var(--color-accent-orange)] hover:bg-[var(--color-accent-orange-dark)] disabled:opacity-50 text-[var(--color-bg-white)] text-[13px] font-medium"
+                        >
+                          <Sparkles className="w-4 h-4" />
+                          {autoGrading ? "AI Checking All..." : "Upload Answer Key & Auto-Check All"}
+                        </button>
+                        {submissions.some((s) => s.ai_verdict && s.ai_approved === 0) && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const updated = await homeworkApi.approveAiGrades(selectedHomework.id);
+                              setSubmissions(updated);
+                              setBannerSuccess("Approved all AI-suggested grades and notified students!");
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[8px] bg-[var(--color-accent-purple)] text-[var(--color-bg-white)] text-[13px] font-medium"
+                          >
+                            <CheckCircle2 className="w-4 h-4" />
+                            Approve All AI Suggestions
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </form>
 
@@ -1442,11 +1487,12 @@ export default function TeacherPage() {
                       )}
 
                       {sub.ai_evaluation && (
-                        <div className="p-3 rounded-[8px] bg-[var(--color-bg-peach)] border border-[var(--color-accent-orange)] text-[12px] space-y-1">
-                          <div className="flex items-center justify-between font-semibold text-[var(--color-text-primary)]">
+                        <div className="p-3 rounded-[8px] bg-[var(--color-bg-peach)] border border-[var(--color-accent-orange)] text-[12px] space-y-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2 font-semibold text-[var(--color-text-primary)]">
                             <span>
-                              AI Check Result:{" "}
+                              AI Suggested Result:{" "}
                               {(sub.ai_verdict || "checked").replace(/_/g, " ").toUpperCase()}
+                              {sub.ai_approved === 1 ? " (Approved)" : " (Pending Approval)"}
                             </span>
                             {sub.ai_score !== null && sub.ai_score !== undefined && (
                               <span>
@@ -1455,6 +1501,20 @@ export default function TeacherPage() {
                             )}
                           </div>
                           <div className="text-[var(--color-text-secondary)]">{sub.ai_evaluation}</div>
+                          {sub.ai_approved === 0 && selectedHomework && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const updated = await homeworkApi.approveAiGrades(selectedHomework.id, sub.id);
+                                setSubmissions(updated);
+                                setBannerSuccess(`Approved AI result for ${sub.student_name}.`);
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[6px] bg-[var(--color-accent-purple)] text-[var(--color-bg-white)] text-[11px] font-medium"
+                            >
+                              <CheckCircle2 className="w-3 h-3" />
+                              Approve AI Result
+                            </button>
+                          )}
                         </div>
                       )}
 
@@ -1509,6 +1569,92 @@ export default function TeacherPage() {
                 </div>
               )}
             </div>
+          </div>
+        )}
+
+        {/* TAB: AI DOUBTS & ESCALATIONS */}
+        {activeTab === "doubts" && (
+          <div className="bg-[var(--color-bg-white)] rounded-[16px] border border-[var(--color-surface-border)] shadow-[var(--shadow-sm)] p-6 space-y-4">
+            <div>
+              <h2 className="text-[18px] font-semibold text-[var(--color-text-primary)]">
+                Escalated Student Doubts &amp; Reported AI Answers
+              </h2>
+              <p className="text-[13px] text-[var(--color-text-muted)]">
+                Review doubts students sent to a human teacher or flagged as wrong, and send a verified explanation.
+              </p>
+            </div>
+            {aiDoubts.length === 0 ? (
+              <div className="p-8 text-center text-[14px] text-[var(--color-text-muted)]">
+                No escalated doubts or reported AI errors yet.
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {aiDoubts.map((d) => (
+                  <div
+                    key={d.id}
+                    className="p-4 rounded-[12px] border border-[var(--color-surface-border)] space-y-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-[14px] font-semibold text-[var(--color-text-primary)]">
+                        {d.student_name} ({d.student_code}) · {d.class_level}
+                      </div>
+                      <div className="flex gap-1.5 text-[11px] font-medium">
+                        {d.is_reported_wrong === 1 && (
+                          <span className="px-2 py-0.5 rounded-[50px] bg-[var(--color-surface-pink)]">
+                            Reported Wrong
+                          </span>
+                        )}
+                        {d.escalated_to_teacher === 1 && (
+                          <span className="px-2 py-0.5 rounded-[50px] bg-[var(--color-bg-cream)]">
+                            Escalated to Teacher
+                          </span>
+                        )}
+                        {d.teacher_resolution && (
+                          <span className="px-2 py-0.5 rounded-[50px] bg-[var(--color-bg-mint)]">
+                            Resolved
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-[8px] bg-[var(--color-bg-subtle)] text-[13px] whitespace-pre-wrap">
+                      <span className="font-semibold">AI Explanation: </span>
+                      {d.content}
+                    </div>
+                    {d.teacher_resolution ? (
+                      <div className="p-3 rounded-[8px] bg-[var(--color-bg-mint)] text-[13px]">
+                        <span className="font-semibold">Your Resolution: </span>
+                        {d.teacher_resolution}
+                      </div>
+                    ) : (
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          type="text"
+                          value={doubtDrafts[d.id] || ""}
+                          onChange={(e) =>
+                            setDoubtDrafts((prev) => ({ ...prev, [d.id]: e.target.value }))
+                          }
+                          placeholder="Write your verified teacher explanation..."
+                          className="flex-1 px-3 py-2 rounded-[8px] border border-[var(--color-surface-border)] text-[13px]"
+                        />
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const txt = (doubtDrafts[d.id] || "").trim();
+                            if (!txt) return;
+                            await homeworkApi.resolveEscalatedDoubt(d.id, txt);
+                            await loadAiDoubts();
+                            setBannerSuccess("Sent verified explanation to student!");
+                          }}
+                          className="px-4 py-2 rounded-[8px] bg-[var(--color-accent-purple)] text-[var(--color-bg-white)] text-[13px] font-medium shrink-0"
+                        >
+                          Send Resolution
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 

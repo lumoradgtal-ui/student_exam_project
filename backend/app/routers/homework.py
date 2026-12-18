@@ -8,25 +8,34 @@ from sqlalchemy.orm import Session, joinedload
 from app.auth import get_current_user, require_student, require_teacher
 from app.database import get_db
 from app.models import (
+    AiTutorMessage,
     Examination,
     Homework,
     HomeworkSubmission,
     Notification,
     Question,
+    StudyPlanItem,
     SyllabusBook,
     SyllabusChapter,
     User,
 )
 from app.schemas import (
+    AiTutorFeedbackRequest,
+    AiTutorHistoryItem,
     AiTutorRequest,
     AiTutorResponse,
+    ApproveAiGradesRequest,
     ExaminationAdminOut,
     HomeworkCreateRequest,
     HomeworkOut,
     HomeworkSubmissionOut,
     NotificationOut,
     StudentHomeworkSubmitRequest,
+    StudyPlanGenerateRequest,
+    StudyPlanItemOut,
+    StudyPlanStatusUpdate,
     TeacherCreateExamRequest,
+    TeacherDoubtResolveRequest,
     TeacherReviewRequest,
     UserOut,
 )
@@ -34,6 +43,7 @@ from app.services.ai_extractor import (
     AIExtractionError,
     ask_ai_tutor,
     evaluate_student_homework_with_ai,
+    generate_study_plan_with_ai,
 )
 from app.services.document_processor import DocumentProcessingError, extract_document_content
 from app.storage import get_storage_backend
@@ -84,6 +94,7 @@ def _to_submission_out(sub: HomeworkSubmission) -> HomeworkSubmissionOut:
         ai_max_score=sub.ai_max_score,
         ai_verdict=sub.ai_verdict,
         ai_evaluation=sub.ai_evaluation,
+        ai_approved=sub.ai_approved,
         submitted_at=sub.submitted_at,
         completed_at=sub.completed_at,
         updated_at=sub.updated_at,
@@ -407,17 +418,51 @@ async def auto_grade_homework_submissions(
         sub.ai_max_score = result["max_score"]
         sub.ai_verdict = result["verdict"]
         sub.ai_evaluation = result["feedback"]
+        sub.ai_approved = 0
         sub.teacher_feedback = result["feedback"]
         sub.pending_highlights = result["pending_highlights"]
 
-        if result["verdict"] == "correct":
+    db.commit()
+    refreshed_subs = (
+        db.query(HomeworkSubmission)
+        .options(joinedload(HomeworkSubmission.student), joinedload(HomeworkSubmission.homework))
+        .filter(HomeworkSubmission.homework_id == hw_id)
+        .order_by(HomeworkSubmission.updated_at.desc())
+        .all()
+    )
+    return [_to_submission_out(s) for s in refreshed_subs]
+
+
+@router.post("/teacher/{hw_id}/approve-ai-grades", response_model=List[HomeworkSubmissionOut])
+def approve_ai_grades(
+    hw_id: int,
+    payload: ApproveAiGradesRequest = ApproveAiGradesRequest(),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_teacher),
+):
+    """Human-in-the-loop approval: finalize AI-suggested homework grades and notify students."""
+    hw = db.query(Homework).filter(Homework.id == hw_id).first()
+    if not hw:
+        raise HTTPException(status_code=404, detail="Homework not found")
+
+    query = db.query(HomeworkSubmission).filter(
+        HomeworkSubmission.homework_id == hw_id,
+        HomeworkSubmission.ai_verdict.isnot(None),
+    )
+    if payload.submission_id is not None:
+        query = query.filter(HomeworkSubmission.id == payload.submission_id)
+
+    subs = query.all()
+    for sub in subs:
+        sub.ai_approved = 1
+        if sub.ai_verdict == "correct":
             sub.status = "completed"
             sub.completed_at = datetime.now(timezone.utc)
             db.add(
                 Notification(
                     user_id=sub.student_id,
                     title=f"Checked & Completed: {hw.title}",
-                    message=f"Score: {result['score']}/{result['max_score']}. {result['feedback']}",
+                    message=f"Score: {sub.ai_score}/{sub.ai_max_score}. {sub.teacher_feedback or ''}",
                     link_type="homework_completed",
                     reference_id=hw.id,
                 )
@@ -428,7 +473,7 @@ async def auto_grade_homework_submissions(
                 Notification(
                     user_id=sub.student_id,
                     title=f"Correction Needed: {hw.title}",
-                    message=result["pending_highlights"] or result["feedback"],
+                    message=sub.pending_highlights or sub.teacher_feedback or "Please review and resubmit.",
                     link_type="correction_required",
                     reference_id=hw.id,
                 )
@@ -537,13 +582,57 @@ def submit_or_resubmit_homework(
     return _to_submission_out(refreshed)
 
 
-@router.post("/student/ai-tutor", response_model=AiTutorResponse)
-def student_ai_tutor(
-    payload: AiTutorRequest,
+def _to_tutor_history_item(m: AiTutorMessage) -> AiTutorHistoryItem:
+    return AiTutorHistoryItem(
+        id=m.id,
+        student_id=m.student_id,
+        student_name=m.student.name if m.student else None,
+        student_code=m.student.user_code if m.student else None,
+        class_level=m.student.class_level if m.student else None,
+        homework_id=m.homework_id,
+        role=m.role,
+        content=m.content,
+        image_path=m.image_path,
+        mode=m.mode,
+        language=m.language,
+        model_used=m.model_used,
+        referenced_chapters=m.referenced_chapters or [],
+        is_reported_wrong=m.is_reported_wrong,
+        report_reason=m.report_reason,
+        escalated_to_teacher=m.escalated_to_teacher,
+        teacher_resolution=m.teacher_resolution,
+        resolved_at=m.resolved_at,
+        created_at=m.created_at,
+    )
+
+
+@router.get("/student/ai-tutor/history", response_model=List[AiTutorHistoryItem])
+def get_student_ai_tutor_history(
     db: Session = Depends(get_db),
     student: User = Depends(require_student),
 ):
-    """AI Voice & Chat Teacher grounded in the student's class textbooks and homework/corrections."""
+    msgs = (
+        db.query(AiTutorMessage)
+        .options(joinedload(AiTutorMessage.student))
+        .filter(AiTutorMessage.student_id == student.id)
+        .order_by(AiTutorMessage.created_at.asc())
+        .limit(60)
+        .all()
+    )
+    return [_to_tutor_history_item(m) for m in msgs]
+
+
+@router.post("/student/ai-tutor", response_model=AiTutorResponse)
+async def student_ai_tutor(
+    message: str = Form(...),
+    homework_id: Optional[int] = Form(None),
+    mode: str = Form("step_by_step"),
+    language: str = Form("English"),
+    image: Optional[UploadFile] = File(None),
+    db: Session = Depends(get_db),
+    student: User = Depends(require_student),
+):
+    """Multimodal AI Mentor grounded in uploaded textbooks, supporting Hint/Step/Simpler/Example & EN/HI/Hinglish."""
     class_lvl = student.class_level or "Class 1"
     books = (
         db.query(SyllabusBook)
@@ -568,11 +657,11 @@ def student_ai_tutor(
     textbook_context = "\n\n".join(tb_parts)[:14000]
 
     hw_context = ""
-    if payload.homework_id is not None:
+    if homework_id is not None:
         hw = (
             db.query(Homework)
             .options(joinedload(Homework.chapter))
-            .filter(Homework.id == payload.homework_id)
+            .filter(Homework.id == homework_id)
             .first()
         )
         if hw:
@@ -598,19 +687,272 @@ def student_ai_tutor(
                     f"Teacher Feedback: {sub.teacher_feedback or ''}\n"
                 )
 
+    image_bytes: Optional[bytes] = None
+    image_mime: Optional[str] = None
+    stored_img_path: Optional[str] = None
+    if image and image.filename:
+        image_bytes = await image.read()
+        if image_bytes:
+            image_mime = image.content_type or "image/png"
+            stored_img_path = get_storage_backend().save_file(image_bytes, image.filename)
+
+    recent_rows = (
+        db.query(AiTutorMessage)
+        .filter(AiTutorMessage.student_id == student.id)
+        .order_by(AiTutorMessage.created_at.desc())
+        .limit(6)
+        .all()
+    )
+    history_list = [
+        {"role": r.role, "content": r.content} for r in reversed(recent_rows)
+    ]
+
+    user_row = AiTutorMessage(
+        student_id=student.id,
+        homework_id=homework_id,
+        role="user",
+        content=message.strip(),
+        image_path=stored_img_path,
+        mode=mode,
+        language=language,
+    )
+    db.add(user_row)
+    db.flush()
+
     try:
-        reply = ask_ai_tutor(
+        reply, model_used = ask_ai_tutor(
             student_name=student.name,
             class_level=class_lvl,
-            user_message=payload.message.strip(),
+            user_message=message.strip(),
             textbook_context=textbook_context,
             homework_context=hw_context,
-            history=[m.model_dump() for m in (payload.history or [])],
+            history=history_list,
+            mode=mode,
+            language=language,
+            image_bytes=image_bytes,
+            image_mime=image_mime,
+        )
+    except AIExtractionError as exc:
+        db.rollback()
+        raise HTTPException(status_code=503, detail=str(exc))
+
+    bot_row = AiTutorMessage(
+        student_id=student.id,
+        homework_id=homework_id,
+        role="assistant",
+        content=reply,
+        mode=mode,
+        language=language,
+        model_used=model_used,
+        referenced_chapters=referenced[:8],
+    )
+    db.add(bot_row)
+    db.commit()
+    db.refresh(bot_row)
+
+    return AiTutorResponse(
+        message_id=bot_row.id,
+        reply=reply,
+        model_used=model_used,
+        image_path=stored_img_path,
+        referenced_chapters=referenced[:8],
+    )
+
+
+@router.post("/student/ai-tutor/{msg_id}/feedback", response_model=AiTutorHistoryItem)
+def report_or_escalate_ai_message(
+    msg_id: int,
+    payload: AiTutorFeedbackRequest,
+    db: Session = Depends(get_db),
+    student: User = Depends(require_student),
+):
+    """Allow students to report a wrong AI answer or escalate an unresolved doubt to their class teacher."""
+    msg = (
+        db.query(AiTutorMessage)
+        .options(joinedload(AiTutorMessage.student))
+        .filter(AiTutorMessage.id == msg_id, AiTutorMessage.student_id == student.id)
+        .first()
+    )
+    if not msg:
+        raise HTTPException(status_code=404, detail="AI message not found")
+
+    if payload.action == "report_wrong":
+        msg.is_reported_wrong = 1
+        msg.report_reason = payload.reason or "Student reported this AI explanation as incorrect."
+    else:
+        msg.escalated_to_teacher = 1
+        if payload.reason:
+            msg.report_reason = payload.reason
+
+    # Notify class teacher(s)
+    teacher_query = db.query(User).filter(User.role == "teacher")
+    if student.class_level:
+        teacher_query = teacher_query.filter(User.class_level == student.class_level)
+    for t in teacher_query.all():
+        db.add(
+            Notification(
+                user_id=t.id,
+                title=f"Student Doubt Escalated ({student.name})",
+                message=payload.reason or msg.content[:180],
+                link_type="ai_doubt_escalated",
+                reference_id=msg.id,
+            )
+        )
+
+    db.commit()
+    db.refresh(msg)
+    return _to_tutor_history_item(msg)
+
+
+@router.get("/teacher/ai-doubts", response_model=List[AiTutorHistoryItem])
+def list_escalated_ai_doubts(
+    db: Session = Depends(get_db),
+    teacher: User = Depends(require_teacher),
+):
+    """Teacher queue of escalated student doubts and reported AI errors."""
+    query = (
+        db.query(AiTutorMessage)
+        .join(User, AiTutorMessage.student_id == User.id)
+        .options(joinedload(AiTutorMessage.student))
+        .filter(
+            (AiTutorMessage.escalated_to_teacher == 1)
+            | (AiTutorMessage.is_reported_wrong == 1)
+        )
+    )
+    if teacher.role == "teacher" and teacher.class_level:
+        query = query.filter(User.class_level == teacher.class_level)
+    rows = query.order_by(AiTutorMessage.created_at.desc()).all()
+    return [_to_tutor_history_item(r) for r in rows]
+
+
+@router.post("/teacher/ai-doubts/{msg_id}/resolve", response_model=AiTutorHistoryItem)
+def resolve_escalated_ai_doubt(
+    msg_id: int,
+    payload: TeacherDoubtResolveRequest,
+    db: Session = Depends(get_db),
+    teacher: User = Depends(require_teacher),
+):
+    """Teacher corrects an AI explanation or answers an escalated doubt and notifies the student."""
+    msg = (
+        db.query(AiTutorMessage)
+        .options(joinedload(AiTutorMessage.student))
+        .filter(AiTutorMessage.id == msg_id)
+        .first()
+    )
+    if not msg:
+        raise HTTPException(status_code=404, detail="Doubt record not found")
+
+    msg.teacher_resolution = payload.teacher_resolution.strip()
+    msg.resolved_by = teacher.id
+    msg.resolved_at = datetime.now(timezone.utc)
+
+    db.add(
+        Notification(
+            user_id=msg.student_id,
+            title=f"Teacher Answered Your Doubt ({teacher.name})",
+            message=msg.teacher_resolution,
+            link_type="ai_doubt_resolved",
+            reference_id=msg.id,
+        )
+    )
+    db.commit()
+    db.refresh(msg)
+    return _to_tutor_history_item(msg)
+
+
+# --- Section 09: AI Study Planning & Revision ---
+
+
+@router.get("/student/study-plan", response_model=List[StudyPlanItemOut])
+def get_student_study_plan(
+    db: Session = Depends(get_db),
+    student: User = Depends(require_student),
+):
+    items = (
+        db.query(StudyPlanItem)
+        .filter(StudyPlanItem.student_id == student.id)
+        .order_by(StudyPlanItem.created_at.desc(), StudyPlanItem.id.asc())
+        .limit(20)
+        .all()
+    )
+    return [StudyPlanItemOut.model_validate(i) for i in items]
+
+
+@router.post("/student/study-plan/generate", response_model=List[StudyPlanItemOut])
+def generate_student_study_plan(
+    payload: StudyPlanGenerateRequest,
+    db: Session = Depends(get_db),
+    student: User = Depends(require_student),
+):
+    subs = (
+        db.query(HomeworkSubmission)
+        .options(joinedload(HomeworkSubmission.homework))
+        .filter(HomeworkSubmission.student_id == student.id)
+        .all()
+    )
+    task_lines = []
+    for s in subs:
+        if s.status != "completed" and s.homework:
+            task_lines.append(
+                f"- {s.homework.title} ({s.homework.subject}, status: {s.status}, feedback: {s.pending_highlights or s.teacher_feedback or 'none'})"
+            )
+
+    try:
+        generated = generate_study_plan_with_ai(
+            student_name=student.name,
+            class_level=student.class_level or "Class 1",
+            available_minutes=payload.available_minutes,
+            goal=payload.goal or "",
+            tasks_context="\n".join(task_lines),
         )
     except AIExtractionError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
 
-    return AiTutorResponse(reply=reply, referenced_chapters=referenced[:8])
+    # Clear old unaccepted suggested items so plan stays fresh
+    db.query(StudyPlanItem).filter(
+        StudyPlanItem.student_id == student.id,
+        StudyPlanItem.status == "suggested",
+    ).delete()
+
+    created_items: list[StudyPlanItem] = []
+    for item in generated[:8]:
+        row = StudyPlanItem(
+            student_id=student.id,
+            title=str(item.get("title", "Study Session"))[:255],
+            subject=str(item.get("subject", "General"))[:120],
+            task_type=str(item.get("task_type", "study"))[:30],
+            duration_minutes=int(item.get("duration_minutes", 20) or 20),
+            scheduled_date=str(item.get("scheduled_date", "Today"))[:30],
+            reason=str(item.get("reason", "")) or None,
+            status="suggested",
+        )
+        db.add(row)
+        created_items.append(row)
+
+    db.commit()
+    for r in created_items:
+        db.refresh(r)
+    return [StudyPlanItemOut.model_validate(r) for r in created_items]
+
+
+@router.patch("/student/study-plan/{item_id}", response_model=StudyPlanItemOut)
+def update_study_plan_item_status(
+    item_id: int,
+    payload: StudyPlanStatusUpdate,
+    db: Session = Depends(get_db),
+    student: User = Depends(require_student),
+):
+    item = (
+        db.query(StudyPlanItem)
+        .filter(StudyPlanItem.id == item_id, StudyPlanItem.student_id == student.id)
+        .first()
+    )
+    if not item:
+        raise HTTPException(status_code=404, detail="Study plan item not found")
+    item.status = payload.status
+    db.commit()
+    db.refresh(item)
+    return StudyPlanItemOut.model_validate(item)
 
 
 # --- Notifications ---

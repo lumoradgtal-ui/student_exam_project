@@ -1,4 +1,5 @@
 import type {
+  AiTutorHistoryItem,
   AppNotification,
   CeoAnalytics,
   ConfidenceLevel,
@@ -12,6 +13,7 @@ import type {
   QuestionAdmin,
   QuestionType,
   StudentExamStart,
+  StudyPlanItem,
   Submission,
   SubmissionAdminDetail,
   SubmissionAdminSummary,
@@ -371,6 +373,21 @@ export const homeworkApi = {
     });
   },
 
+  approveAiGrades: (hwId: number, submissionId?: number) =>
+    request<HomeworkSubmission[]>(`/api/homework/teacher/${hwId}/approve-ai-grades`, {
+      method: "POST",
+      body: JSON.stringify(submissionId ? { submission_id: submissionId } : {}),
+    }),
+
+  listEscalatedDoubts: () =>
+    request<AiTutorHistoryItem[]>("/api/homework/teacher/ai-doubts"),
+
+  resolveEscalatedDoubt: (msgId: number, teacherResolution: string) =>
+    request<AiTutorHistoryItem>(`/api/homework/teacher/ai-doubts/${msgId}/resolve`, {
+      method: "POST",
+      body: JSON.stringify({ teacher_resolution: teacherResolution }),
+    }),
+
   reviewSubmission: (
     subId: number,
     payload: {
@@ -405,14 +422,56 @@ export const homeworkApi = {
       method: "POST",
     }),
 
+  getAiTutorHistory: () =>
+    request<AiTutorHistoryItem[]>("/api/homework/student/ai-tutor/history"),
+
   askAiTutor: (payload: {
     message: string;
     homework_id?: number | null;
-    history?: Array<{ role: "user" | "assistant"; content: string }>;
-  }) =>
-    request<{ reply: string; referenced_chapters: string[] }>("/api/homework/student/ai-tutor", {
+    mode?: string;
+    language?: string;
+    image?: File | null;
+  }) => {
+    const form = new FormData();
+    form.append("message", payload.message);
+    if (payload.homework_id) form.append("homework_id", String(payload.homework_id));
+    form.append("mode", payload.mode || "step_by_step");
+    form.append("language", payload.language || "English");
+    if (payload.image) form.append("image", payload.image);
+    return request<{
+      message_id: number;
+      reply: string;
+      model_used?: string | null;
+      image_path?: string | null;
+      referenced_chapters: string[];
+    }>("/api/homework/student/ai-tutor", {
       method: "POST",
-      body: JSON.stringify(payload),
+      body: form,
+    });
+  },
+
+  sendAiTutorFeedback: (
+    msgId: number,
+    action: "report_wrong" | "escalate_to_teacher",
+    reason?: string
+  ) =>
+    request<AiTutorHistoryItem>(`/api/homework/student/ai-tutor/${msgId}/feedback`, {
+      method: "POST",
+      body: JSON.stringify({ action, reason }),
+    }),
+
+  getStudyPlan: () => request<StudyPlanItem[]>("/api/homework/student/study-plan"),
+
+  generateStudyPlan: (availableMinutes: number, goal?: string) =>
+    request<StudyPlanItem[]>("/api/homework/student/study-plan/generate", {
+      method: "POST",
+      body: JSON.stringify({ available_minutes: availableMinutes, goal }),
+    }),
+
+  updateStudyPlanStatus: (itemId: number, status: "accepted" | "completed" | "skipped") =>
+    request<StudyPlanItem>(`/api/homework/student/study-plan/${itemId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status }),
     }),
 };
 

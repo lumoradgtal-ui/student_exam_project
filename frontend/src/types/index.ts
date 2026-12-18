@@ -266,6 +266,7 @@ export interface HomeworkSubmission {
   ai_max_score?: number | null;
   ai_verdict?: string | null;
   ai_evaluation?: string | null;
+  ai_approved?: number;
   submitted_at: string | null;
   completed_at: string | null;
   updated_at: string;
@@ -321,4 +322,39 @@ export interface CeoAnalytics {
     homework_title: string;
     updated_at: string;
   }>;
+}
+
+export interface AiTutorHistoryItem {
+  id: number;
+  student_id: number;
+  student_name?: string | null;
+  student_code?: string | null;
+  class_level?: string | null;
+  homework_id: number | null;
+  role: "user" | "assistant";
+  content: string;
+  image_path: string | null;
+  mode: string;
+  language: string;
+  model_used: string | null;
+  referenced_chapters: string[] | null;
+  is_reported_wrong: number;
+  report_reason: string | null;
+  escalated_to_teacher: number;
+  teacher_resolution: string | null;
+  resolved_at: string | null;
+  created_at: string;
+}
+
+export interface StudyPlanItem {
+  id: number;
+  student_id: number;
+  title: string;
+  subject: string;
+  task_type: "study" | "revision" | "break";
+  duration_minutes: number;
+  scheduled_date: string;
+  reason: string | null;
+  status: "suggested" | "accepted" | "completed" | "skipped";
+  created_at: string;
 }
